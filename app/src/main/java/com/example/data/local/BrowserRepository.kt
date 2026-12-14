@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.update.AppUpdater
 import kotlinx.coroutines.flow.Flow
 
 enum class ReaderThemePreset {
@@ -39,8 +40,14 @@ class BrowserPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_READER_THEME, value.name).apply()
 
     var updateConfigUrl: String
-        get() = prefs.getString(KEY_UPDATE_CONFIG_URL, DEFAULT_VERSION_JSON_URL)
-            ?: DEFAULT_VERSION_JSON_URL
+        get() {
+            val stored = prefs.getString(KEY_UPDATE_CONFIG_URL, null)?.trim()
+            return if (stored.isNullOrBlank() || stored == LEGACY_PLACEHOLDER_URL) {
+                AppUpdater.DEFAULT_VERSION_JSON_URL
+            } else {
+                stored
+            }
+        }
         set(value) = prefs.edit().putString(KEY_UPDATE_CONFIG_URL, value.trim()).apply()
 
     private companion object {
@@ -50,7 +57,7 @@ class BrowserPreferences(context: Context) {
         const val KEY_READER_FONT_SIZE = "reader_font_size"
         const val KEY_READER_THEME = "reader_theme"
         const val KEY_UPDATE_CONFIG_URL = "update_config_url"
-        const val DEFAULT_VERSION_JSON_URL =
+        const val LEGACY_PLACEHOLDER_URL =
             "https://raw.githubusercontent.com/velobrowser/velo-android/main/version.json"
     }
 }

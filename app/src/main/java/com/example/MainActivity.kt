@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -39,6 +43,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.BrowserSheet
 import com.example.browser.BrowserTab
+import com.example.browser.TabFilter
 import com.example.ui.BrowserViewModel
 import com.example.ui.components.AboutSettingsScreen
 import com.example.ui.components.BookmarksScreen
@@ -47,6 +52,9 @@ import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.DownloadsScreen
 import com.example.ui.components.HistoryScreen
 import com.example.ui.components.HomeScreen
+import com.example.ui.components.IncognitoPrivacyLockOverlay
+import com.example.ui.components.IncognitoSplashOverlay
+import com.example.ui.components.IncognitoTopStatusBar
 import com.example.ui.components.OmniboxSheet
 import com.example.ui.components.ReaderModeScreen
 import com.example.ui.components.TabSwitcherSheet
@@ -99,7 +107,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 val granted = AppUpdater.canRequestPackageInstalls(context)
                 canInstallPackages = granted
-                val readyState = uiState.updateDownloadState
+                val readyState = viewModel.uiState.value.updateDownloadState
                 if (granted && readyState is UpdateDownloadState.ReadyToInstall) {
                     launchApkInstaller(readyState.apkFile)
                 }
@@ -153,11 +161,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val isIncognitoContext = activeTab.isIncognito ||
+                (uiState.activeSheet == BrowserSheet.TAB_SWITCHER && uiState.tabFilter == TabFilter.INCOGNITO)
+
+            DisposableEffect(isIncognitoContext) {
+                val currentlySecure =
+                    (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                if (isIncognitoContext && !currentlySecure) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else if (!isIncognitoContext && currentlySecure) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                onDispose {}
+            }
+
+            val density = LocalDensity.current
+            val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
             VeloBrowserTheme(isIncognito = activeTab.isIncognito) {
                 BackHandler(
-                    enabled = uiState.activeSheet != BrowserSheet.NONE || !activeTab.isHome
+                    enabled = uiState.isIncognitoPrivacyLocked ||
+                        uiState.activeSheet != BrowserSheet.NONE ||
+                        !activeTab.isHome
                 ) {
-                    viewModel.goBack()
+                    if (!uiState.isIncognitoPrivacyLocked) {
+                        viewModel.goBack()
+                    }
                 }
 
                 Box(
@@ -178,14 +207,25 @@ class MainActivity : ComponentActivity() {
                             onToggleIncognito = viewModel::toggleIncognitoOneTap
                         )
                     } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            // Subtle safe status bar spacer so web page content never clips behind camera cutout
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .windowInsetsTopHeight(WindowInsets.statusBars)
-                                    .background(MaterialTheme.colorScheme.surface)
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .imePadding()
+                        ) {
+                            if (activeTab.isIncognito) {
+                                IncognitoTopStatusBar(
+                                    incognitoTabCount = uiState.tabs.count { it.isIncognito },
+                                    onWipeAllIncognito = viewModel::wipeAllIncognitoTabs
+                                )
+                            } else {
+                                // Subtle safe status bar spacer so web page content never clips behind camera cutout
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .windowInsetsTopHeight(WindowInsets.statusBars)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                )
+                            }
                             WebPageContainer(
                                 activeTab = activeTab,
                                 viewModel = viewModel,
@@ -196,23 +236,26 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Bottom Ergonomic URL Bar + Navigation Bar (with Scroll-to-Hide)
-                    BottomBrowserBar(
-                        activeTab = activeTab,
-                        tabCount = uiState.tabs.size,
-                        isToolbarHidden = uiState.isToolbarHidden,
-                        onOmniboxClick = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
-                        onBackClick = { viewModel.goBack() },
-                        onForwardClick = { viewModel.goForward() },
-                        onHomeClick = { viewModel.goHome() },
-                        onReloadOrStopClick = { viewModel.reloadOrStop() },
-                        onReaderModeClick = { viewModel.openReaderMode() },
-                        onIncognitoToggleClick = { viewModel.toggleIncognitoOneTap() },
-                        onTabSwitcherClick = { viewModel.openSheet(BrowserSheet.TAB_SWITCHER) },
-                        onMenuClick = { viewModel.openSheet(BrowserSheet.MENU) },
-                        onRevealToolbarClick = { viewModel.revealToolbar() },
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                    // Bottom Ergonomic URL Bar + Navigation Bar (with Scroll-to-Hide; auto-yields when IME or fullscreen sheet is active)
+                    if (uiState.activeSheet == BrowserSheet.NONE && !isImeVisible) {
+                        BottomBrowserBar(
+                            activeTab = activeTab,
+                            tabCount = uiState.tabs.size,
+                            isToolbarHidden = uiState.isToolbarHidden,
+                            onOmniboxClick = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
+                            onBackClick = { viewModel.goBack() },
+                            onForwardClick = { viewModel.goForward() },
+                            onHomeClick = { viewModel.goHome() },
+                            onReloadOrStopClick = { viewModel.reloadOrStop() },
+                            onReaderModeClick = { viewModel.openReaderMode() },
+                            onIncognitoToggleClick = { viewModel.toggleIncognitoOneTap() },
+                            onWipeAllIncognitoClick = { viewModel.wipeAllIncognitoTabs() },
+                            onTabSwitcherClick = { viewModel.openSheet(BrowserSheet.TAB_SWITCHER) },
+                            onMenuClick = { viewModel.openSheet(BrowserSheet.MENU) },
+                            onRevealToolbarClick = { viewModel.revealToolbar() },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
 
                     // Snackbar positioned safely above bottom bar
                     SnackbarHost(
@@ -348,8 +391,28 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+
+                    // Dedicated Incognito entry splash transition
+                    IncognitoSplashOverlay(
+                        visible = uiState.showIncognitoSplash && !uiState.isIncognitoPrivacyLocked,
+                        onTapContinue = viewModel::dismissIncognitoSplash
+                    )
+
+                    // Privacy cover shown when switching apps while in Incognito
+                    IncognitoPrivacyLockOverlay(
+                        visible = uiState.isIncognitoPrivacyLocked,
+                        onUnlock = viewModel::unlockIncognitoPrivacy,
+                        onWipeAndExit = viewModel::wipeAllIncognitoTabs
+                    )
                 }
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            viewModel.onAppFocusLost()
         }
     }
 
@@ -391,6 +454,9 @@ private fun WebPageContainer(
                 (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
                 container.addView(targetWebView)
             }
+        },
+        onRelease = { container ->
+            container.removeAllViews()
         },
         modifier = modifier
     )

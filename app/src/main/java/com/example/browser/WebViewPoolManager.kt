@@ -14,6 +14,7 @@ import android.os.Environment
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -30,8 +31,16 @@ interface WebViewEventCallbacks {
     fun onProgressChanged(tabId: String, progress: Int)
     fun onTitleReceived(tabId: String, title: String)
     fun onAdBlocked(tabId: String)
-    fun onScrollDirectionChanged(hideToolbar: Boolean)
-    fun onDownloadRequested(url: String, userAgent: String, contentDisposition: String, mimeType: String)
+    fun onScrollDirectionChanged(tabId: String, hideToolbar: Boolean)
+    fun onRendererCrashed(tabId: String)
+    fun onDownloadRequested(
+        tabId: String,
+        isIncognito: Boolean,
+        url: String,
+        userAgent: String,
+        contentDisposition: String,
+        mimeType: String
+    )
 }
 
 /**
@@ -51,16 +60,20 @@ class WebViewPoolManager(
     private val savedStates = HashMap<String, Bundle>()
     private val activeDesktopFlags = HashMap<String, Boolean>()
     private val currentHosts = HashMap<String, String?>()
+    private val incognitoTabIds = HashSet<String>()
 
     private val pool = object : LinkedHashMap<String, WebView>(maxPooledViews + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebView>): Boolean {
             if (size > maxPooledViews) {
                 val tabId = eldest.key
                 val webView = eldest.value
-                val bundle = Bundle()
-                webView.saveState(bundle)
-                savedStates[tabId] = bundle
-                detachAndDestroy(webView)
+                val isIncog = incognitoTabIds.contains(tabId)
+                if (!isIncog) {
+                    val bundle = Bundle()
+                    webView.saveState(bundle)
+                    savedStates[tabId] = bundle
+                }
+                detachAndDestroy(webView, clearCache = isIncog)
                 return true
             }
             return false
@@ -68,6 +81,11 @@ class WebViewPoolManager(
     }
 
     fun getOrCreateWebView(tab: BrowserTab): WebView {
+        if (tab.isIncognito) {
+            incognitoTabIds.add(tab.id)
+        } else {
+            incognitoTabIds.remove(tab.id)
+        }
         val existing = pool[tab.id]
         if (existing != null) {
             applyDesktopModeIfNeeded(existing, tab.id, tab.isDesktopMode)
@@ -107,6 +125,11 @@ class WebViewPoolManager(
         }
     }
 
+    fun pauseTab(tabId: String?) {
+        if (tabId == null) return
+        pool[tabId]?.onPause()
+    }
+
     fun pauseAll() {
         pool.values.forEach { it.onPause() }
     }
@@ -123,7 +146,8 @@ class WebViewPoolManager(
         savedStates.remove(tabId)
         activeDesktopFlags.remove(tabId)
         currentHosts.remove(tabId)
-        pool.remove(tabId)?.let { detachAndDestroy(it) }
+        incognitoTabIds.remove(tabId)
+        pool.remove(tabId)?.let { detachAndDestroy(it, clearCache = wasIncognito) }
 
         if (wasIncognito && remainingIncognitoCount == 0) {
             clearIncognitoFootprint()
@@ -134,7 +158,8 @@ class WebViewPoolManager(
         savedStates.clear()
         activeDesktopFlags.clear()
         currentHosts.clear()
-        pool.values.forEach { detachAndDestroy(it) }
+        incognitoTabIds.clear()
+        pool.values.forEach { detachAndDestroy(it, clearCache = clearIncognito) }
         pool.clear()
         if (clearIncognito) {
             clearIncognitoFootprint()
@@ -148,11 +173,19 @@ class WebViewPoolManager(
         }
     }
 
-    private fun detachAndDestroy(webView: WebView) {
+    private fun detachAndDestroy(webView: WebView, clearCache: Boolean = false) {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
         webView.onPause()
+        webView.setOnScrollChangeListener(null)
+        webView.setDownloadListener(null)
+        webView.webChromeClient = null
+        webView.webViewClient = WebViewClient()
         webView.clearHistory()
+        webView.clearFormData()
+        if (clearCache) {
+            webView.clearCache(true)
+        }
         webView.removeAllViews()
         webView.destroy()
     }
@@ -173,7 +206,8 @@ class WebViewPoolManager(
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.javaScriptCanOpenWindowsAutomatically = false
-        settings.domStorageEnabled = !tab.isIncognito
+        settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
         settings.databaseEnabled = false
         settings.setGeolocationEnabled(false)
         @Suppress("DEPRECATION")
@@ -197,7 +231,7 @@ class WebViewPoolManager(
         updateCacheMode(webView, tab.isIncognito)
         applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)
 
-        CookieManager.getInstance().setAcceptCookie(!tab.isIncognito)
+        CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
 
         var lastScrollY = 0
@@ -206,7 +240,7 @@ class WebViewPoolManager(
             val dy = scrollY - oldScrollY
             if (scrollY <= 12) {
                 accumulatedDelta = 0
-                callbacks.onScrollDirectionChanged(false)
+                callbacks.onScrollDirectionChanged(tab.id, false)
             } else {
                 accumulatedDelta = if ((dy > 0 && accumulatedDelta < 0) || (dy < 0 && accumulatedDelta > 0)) {
                     dy
@@ -214,10 +248,10 @@ class WebViewPoolManager(
                     accumulatedDelta + dy
                 }
                 if (accumulatedDelta > 42 && scrollY > lastScrollY) {
-                    callbacks.onScrollDirectionChanged(true)
+                    callbacks.onScrollDirectionChanged(tab.id, true)
                     accumulatedDelta = 0
                 } else if (accumulatedDelta < -36) {
-                    callbacks.onScrollDirectionChanged(false)
+                    callbacks.onScrollDirectionChanged(tab.id, false)
                     accumulatedDelta = 0
                 }
             }
@@ -276,12 +310,14 @@ class WebViewPoolManager(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 val safeUrl = url.orEmpty()
+                if (safeUrl == "about:blank") return
                 currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
                 callbacks.onPageStarted(tab.id, safeUrl)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url ?: view?.url.orEmpty()
+                if (safeUrl == "about:blank") return
                 val title = view?.title?.takeIf { it.isNotBlank() } ?: UrlUtils.extractDisplayDomain(safeUrl)
                 if (isAdBlockEnabledProvider()) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_CLEANUP_JS, null)
@@ -294,10 +330,25 @@ class WebViewPoolManager(
                     canGoForward = view?.canGoForward() == true
                 )
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                // Prevent whole-app crash if OS kills WebView renderer on low-RAM devices
+                savedStates.remove(tab.id)
+                pool.remove(tab.id)?.let { deadView ->
+                    detachAndDestroy(deadView, clearCache = tab.isIncognito)
+                }
+                callbacks.onRendererCrashed(tab.id)
+                return true
+            }
         }
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             callbacks.onDownloadRequested(
+                tabId = tab.id,
+                isIncognito = tab.isIncognito,
                 url = url.orEmpty(),
                 userAgent = userAgent.orEmpty(),
                 contentDisposition = contentDisposition.orEmpty(),
@@ -348,24 +399,37 @@ class WebViewPoolManager(
             url: String,
             userAgent: String,
             contentDisposition: String,
-            mimeType: String
+            mimeType: String,
+            isIncognito: Boolean = false
         ): Pair<Long, String>? {
             if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
                 return null
             }
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val rawFileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                .ifBlank { "download_${System.currentTimeMillis()}" }
+            val fileName = rawFileName
+                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                .take(120)
                 .ifBlank { "download_${System.currentTimeMillis()}" }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                 ?: return null
             val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle(fileName)
-                setDescription("Velo Đang tải xuống")
+                setTitle(if (isIncognito) "Tệp ẩn danh" else fileName)
+                setDescription(if (isIncognito) "Velo Đang tải ẩn danh" else "Velo Đang tải xuống")
                 if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
                 val cookies = CookieManager.getInstance().getCookie(url)
                 if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
                 setMimeType(mimeType)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                @Suppress("DEPRECATION")
+                if (isIncognito && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    setVisibleInDownloadsUi(false)
+                }
+                try {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                } catch (_: SecurityException) {
+                    setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
             }
             val downloadId = dm.enqueue(request)
             return downloadId to fileName

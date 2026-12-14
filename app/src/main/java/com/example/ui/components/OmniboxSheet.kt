@@ -76,11 +76,16 @@ fun OmniboxSheet(
         cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()?.takeIf { it.isNotBlank() && it.length <= 300 }
     }
 
-    val matchingBookmarks = remember(query, bookmarks) {
-        if (query.isBlank()) bookmarks.take(4)
-        else bookmarks.filter {
-            it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
-        }.take(4)
+    val matchingBookmarks = remember(query, bookmarks, isIncognito) {
+        if (isIncognito) {
+            emptyList()
+        } else if (query.isBlank()) {
+            bookmarks.take(4)
+        } else {
+            bookmarks.filter {
+                it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
+            }.take(4)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -264,7 +269,11 @@ fun OmniboxSheet(
                     OutlinedTextField(
                         value = query,
                         onValueChange = onQueryChange,
-                        placeholder = { Text(stringResource(R.string.search_hint)) },
+                        placeholder = {
+                            Text(
+                                if (isIncognito) "Tìm kiếm ẩn danh (không lưu lịch sử)..." else stringResource(R.string.search_hint)
+                            )
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp),
                         keyboardOptions = KeyboardOptions(

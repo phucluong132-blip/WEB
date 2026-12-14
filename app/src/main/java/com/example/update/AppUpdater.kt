@@ -51,7 +51,9 @@ data class DownloadProgressSnapshot(
 object AppUpdater {
 
     const val DEFAULT_VERSION_JSON_URL =
-        "https://raw.githubusercontent.com/velobrowser/velo-android/main/version.json"
+        "https://raw.githubusercontent.com/phucluong132-blip/WEB/main/version.json"
+
+    private const val MAX_REDIRECTS = 5
 
     suspend fun checkForUpdate(
         configUrl: String,
@@ -62,34 +64,62 @@ object AppUpdater {
             return@withContext UpdateCheckResult.Error("Địa chỉ cấu hình cập nhật không hợp lệ")
         }
 
-        var connection: HttpURLConnection? = null
+        var currentUrl = trimmedUrl
         try {
-            connection = (URL(trimmedUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                useCaches = false
-                setRequestProperty("Accept", "application/json")
-            }
+            var redirects = 0
+            while (redirects <= MAX_REDIRECTS) {
+                var connection: HttpURLConnection? = null
+                try {
+                    connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        useCaches = false
+                        setRequestProperty("Accept", "application/json")
+                        setRequestProperty("User-Agent", "VeloBrowser-Android")
+                    }
 
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext UpdateCheckResult.Error("Không thể kết nối máy chủ (HTTP $code)")
-            }
+                    val code = connection.responseCode
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                        code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                        code == HttpURLConnection.HTTP_SEE_OTHER ||
+                        code == 307 ||
+                        code == 308
+                    ) {
+                        val location = connection.getHeaderField("Location")
+                        if (location.isNullOrBlank()) {
+                            return@withContext UpdateCheckResult.Error("Liên kết chuyển hướng không hợp lệ")
+                        }
+                        val nextUrl = URL(URL(currentUrl), location).toString()
+                        if (!nextUrl.startsWith("http://", true) && !nextUrl.startsWith("https://", true)) {
+                            return@withContext UpdateCheckResult.Error("Địa chỉ chuyển hướng không hợp lệ")
+                        }
+                        currentUrl = nextUrl
+                        redirects++
+                        continue
+                    }
 
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val metadata = parseVersionJson(body)
-                ?: return@withContext UpdateCheckResult.Error("Dữ liệu phiên bản không hợp lệ")
+                    if (code !in 200..299) {
+                        return@withContext UpdateCheckResult.Error("Không thể kết nối máy chủ (HTTP $code)")
+                    }
 
-            if (metadata.versionCode > currentVersionCode) {
-                UpdateCheckResult.Available(metadata)
-            } else {
-                UpdateCheckResult.UpToDate
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    val metadata = parseVersionJson(body)
+                        ?: return@withContext UpdateCheckResult.Error("Dữ liệu phiên bản không hợp lệ")
+
+                    return@withContext if (metadata.versionCode > currentVersionCode) {
+                        UpdateCheckResult.Available(metadata)
+                    } else {
+                        UpdateCheckResult.UpToDate
+                    }
+                } finally {
+                    connection?.disconnect()
+                }
             }
-        } catch (e: Exception) {
+            UpdateCheckResult.Error("Quá nhiều lần chuyển hướng khi kiểm tra cập nhật")
+        } catch (_: Exception) {
             UpdateCheckResult.Error("Không thể kiểm tra cập nhật. Vui lòng thử lại sau.")
-        } finally {
-            connection?.disconnect()
         }
     }
 
@@ -151,18 +181,21 @@ object AppUpdater {
             apkFile.delete()
         }
 
-        val request = DownloadManager.Request(Uri.parse(metadata.apkUrl)).apply {
-            setTitle("Velo ${metadata.versionName}")
-            setDescription("Đang tải gói cài đặt bản cập nhật")
-            setMimeType("application/vnd.android.package-archive")
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationUri(Uri.fromFile(apkFile))
-            setAllowedOverMetered(true)
-            setAllowedOverRoaming(true)
-        }
+        return runCatching {
+            val request = DownloadManager.Request(Uri.parse(metadata.apkUrl)).apply {
+                setTitle("Velo ${metadata.versionName}")
+                setDescription("Đang tải gói cài đặt bản cập nhật")
+                addRequestHeader("User-Agent", "VeloBrowser-Android")
+                setMimeType("application/vnd.android.package-archive")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationUri(Uri.fromFile(apkFile))
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+            }
 
-        val downloadId = dm.enqueue(request)
-        return downloadId to apkFile
+            val downloadId = dm.enqueue(request)
+            downloadId to apkFile
+        }.getOrNull()
     }
 
     fun queryDownloadProgress(context: Context, downloadId: Long): DownloadProgressSnapshot? {

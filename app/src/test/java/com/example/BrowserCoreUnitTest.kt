@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.browser.AdBlocker
+import com.example.browser.IncognitoCookieIsolator
 import com.example.browser.ReaderExtractor
 import com.example.browser.UrlUtils
 import com.example.update.AppUpdater
@@ -60,5 +61,35 @@ class BrowserCoreUnitTest {
         assertEquals("1.1.0", parsed?.versionName)
         assertEquals(2, parsed?.changelog?.size)
         assertNull(AppUpdater.parseVersionJson("{\"versionCode\":0}"))
+
+        assertEquals(
+            "https://raw.githubusercontent.com/phucluong132-blip/WEB/main/version.json",
+            AppUpdater.DEFAULT_VERSION_JSON_URL
+        )
+        val rootStyleJson = """
+            {
+              "versionCode": 1,
+              "versionName": "1.0",
+              "changelog": "Phiên bản đầu tiên của trình duyệt Velo",
+              "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
+            }
+        """.trimIndent()
+        val rootParsed = AppUpdater.parseVersionJson(rootStyleJson)
+        assertNotNull(rootParsed)
+        assertEquals(1, rootParsed?.versionCode)
+        assertEquals("1.0", rootParsed?.versionName)
+        assertEquals(listOf("Phiên bản đầu tiên của trình duyệt Velo"), rootParsed?.changelog)
+    }
+
+    @Test
+    fun incognitoCookieIsolator_extractsOriginAndSplitsCookies() {
+        assertEquals("https://github.com", IncognitoCookieIsolator.extractOrigin("https://github.com/velobrowser/app?tab=1"))
+        assertEquals("http://example.org", IncognitoCookieIsolator.extractOrigin("http://example.org/login"))
+        assertNull(IncognitoCookieIsolator.extractOrigin("file:///sdcard/test.html"))
+        assertNull(IncognitoCookieIsolator.extractOrigin(""))
+
+        val cookies = IncognitoCookieIsolator.splitCookieHeader("session=abc123; theme=dark; invalid; pref=1=2")
+        assertEquals(listOf("session=abc123", "theme=dark", "pref=1=2"), cookies)
+        assertTrue(IncognitoCookieIsolator.splitCookieHeader("   ").isEmpty())
     }
 }

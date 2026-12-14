@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ChromeReaderMode
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.ui.theme.IncognitoAlertAccent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,6 +73,7 @@ fun BottomBrowserBar(
     onReloadOrStopClick: () -> Unit,
     onReaderModeClick: () -> Unit,
     onIncognitoToggleClick: () -> Unit,
+    onWipeAllIncognitoClick: () -> Unit,
     onTabSwitcherClick: () -> Unit,
     onMenuClick: () -> Unit,
     onRevealToolbarClick: () -> Unit,
@@ -163,7 +166,7 @@ fun BottomBrowserBar(
 
                                 Text(
                                     text = if (activeTab.isHome) {
-                                        stringResource(R.string.search_hint)
+                                        if (activeTab.isIncognito) "Tìm kiếm ẩn danh..." else stringResource(R.string.search_hint)
                                     } else {
                                         UrlUtils.extractDisplayDomain(activeTab.url).ifBlank { activeTab.title }
                                     },
@@ -299,6 +302,21 @@ fun BottomBrowserBar(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
+                            }
+
+                            if (activeTab.isIncognito) {
+                                IconButton(
+                                    onClick = onWipeAllIncognitoClick,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("nav_wipe_incognito_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteSweep,
+                                        contentDescription = stringResource(R.string.incognito_wipe_all_button),
+                                        tint = IncognitoAlertAccent
+                                    )
+                                }
                             }
 
                             // Tab Switcher Button with live tab badge

@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.browser.BrowserSheet
 import com.example.browser.BrowserTab
+import com.example.browser.IncognitoCookieIsolator
 import com.example.browser.ReaderArticle
 import com.example.browser.ReaderExtractor
 import com.example.browser.TabFilter
@@ -73,7 +74,9 @@ data class BrowserUiState(
     val isCheckingUpdate: Boolean = false,
     val updateStatusMessage: String? = null,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
-    val pendingAutoInstallFile: File? = null
+    val pendingAutoInstallFile: File? = null,
+    val showIncognitoSplash: Boolean = false,
+    val isIncognitoPrivacyLocked: Boolean = false
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -84,10 +87,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val appContext = application.applicationContext
     private val prefs = BrowserPreferences(appContext)
     private val repository = BrowserRepository(BrowserDatabase.getInstance(appContext))
+    private val cookieIsolator = IncognitoCookieIsolator(appContext)
 
     private var activeUpdateDownloadId: Long = -1L
     private var activeUpdateApkFile: File? = null
     private var updatePollJob: Job? = null
+    private var splashDismissJob: Job? = null
 
     private val initialTab = BrowserTab()
     private val _uiState = MutableStateFlow(
@@ -188,21 +193,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(totalAdsBlocked = newTotal) }
         }
 
-        override fun onScrollDirectionChanged(hideToolbar: Boolean) {
-            if (!_uiState.value.isScrollToolbarEnabled) return
-            if (_uiState.value.activeTab.isHome) return
-            if (_uiState.value.isToolbarHidden != hideToolbar) {
+        override fun onScrollDirectionChanged(tabId: String, hideToolbar: Boolean) {
+            val state = _uiState.value
+            if (tabId != state.activeTabId) return
+            if (!state.isScrollToolbarEnabled || state.activeTab.isHome) return
+            if (state.isToolbarHidden != hideToolbar) {
                 _uiState.update { it.copy(isToolbarHidden = hideToolbar) }
             }
         }
 
+        override fun onRendererCrashed(tabId: String) {
+            updateTab(tabId) { it.copy(isLoading = false, progress = 100) }
+            if (tabId == _uiState.value.activeTabId) {
+                showMessage("Đã giải phóng bộ nhớ WebView, nhấn tải lại để tiếp tục")
+            }
+        }
+
         override fun onDownloadRequested(
+            tabId: String,
+            isIncognito: Boolean,
             url: String,
             userAgent: String,
             contentDisposition: String,
             mimeType: String
         ) {
-            startDownload(url, userAgent, contentDisposition, mimeType)
+            startDownload(url, userAgent, contentDisposition, mimeType, isIncognito)
         }
     }
 
@@ -238,6 +253,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     init {
+        cookieIsolator.restoreIfInterruptedInIncognito()
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureDefaultSpeedDials()
         }
@@ -283,6 +299,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun goHome() {
         val current = _uiState.value.activeTab
         webViewPool.getExisting(current.id)?.stopLoading()
+        webViewPool.pauseTab(current.id)
         updateTab(current.id) {
             it.copy(
                 isHome = true,
@@ -347,15 +364,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openNewTab(isIncognito: Boolean = false, initialUrl: String? = null) {
+        val state = _uiState.value
+        val wasIncognito = state.activeTab.isIncognito
+        if (isIncognito) {
+            enterIncognitoWithNormalBackup(state.tabs, showSplash = !wasIncognito)
+        } else if (wasIncognito) {
+            exitIncognitoSession()
+        }
+
         val newTab = BrowserTab(
             title = if (isIncognito) "Tab ẩn danh" else "Trang chủ",
             url = initialUrl.orEmpty(),
             isHome = initialUrl.isNullOrBlank(),
             isIncognito = isIncognito
         )
-        _uiState.update { state ->
-            state.copy(
-                tabs = state.tabs + newTab,
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs + newTab,
                 activeTabId = newTab.id,
                 activeSheet = BrowserSheet.NONE,
                 tabFilter = if (isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
@@ -369,7 +394,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tabId: String) {
-        val target = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        val state = _uiState.value
+        val target = state.tabs.firstOrNull { it.id == tabId } ?: return
+        val wasIncognito = state.activeTab.isIncognito
+        if (target.isIncognito) {
+            enterIncognitoWithNormalBackup(state.tabs, showSplash = !wasIncognito)
+        } else if (wasIncognito) {
+            exitIncognitoSession()
+        }
+
         _uiState.update {
             it.copy(
                 activeTabId = tabId,
@@ -382,13 +415,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closeTab(tabId: String) {
-        val currentTabs = _uiState.value.tabs
+        val state = _uiState.value
+        val currentTabs = state.tabs
         val target = currentTabs.firstOrNull { it.id == tabId } ?: return
         val remaining = currentTabs.filterNot { it.id == tabId }
         val remainingIncognito = remaining.count { it.isIncognito }
         webViewPool.destroyTab(tabId, target.isIncognito, remainingIncognito)
 
         if (remaining.isEmpty()) {
+            if (target.isIncognito) {
+                cookieIsolator.wipeActiveWebViewData(clearDiskCache = false)
+            }
             val freshTab = BrowserTab(
                 isIncognito = target.isIncognito,
                 title = if (target.isIncognito) "Tab ẩn danh" else "Trang chủ"
@@ -401,15 +438,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         } else {
-            val nextActive = if (_uiState.value.activeTabId == tabId) {
+            val nextActive = if (state.activeTabId == tabId) {
                 remaining.last().id
             } else {
-                _uiState.value.activeTabId
+                state.activeTabId
             }
+            val nextTab = remaining.first { it.id == nextActive }
+            if (remainingIncognito == 0 || !nextTab.isIncognito) {
+                if (cookieIsolator.isIncognitoSessionActive) {
+                    exitIncognitoSession()
+                }
+            } else if (nextTab.isIncognito && !state.activeTab.isIncognito) {
+                enterIncognitoWithNormalBackup(currentTabs, showSplash = true)
+            }
+
             _uiState.update {
                 it.copy(
                     tabs = remaining,
                     activeTabId = nextActive,
+                    tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
                     isToolbarHidden = false
                 )
             }
@@ -423,6 +470,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (incognitoOnly == null) {
             val count = currentTabs.size
             webViewPool.destroyAll(clearIncognito = true)
+            exitIncognitoSession()
             val freshTab = BrowserTab()
             _uiState.update {
                 it.copy(
@@ -444,6 +492,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     remainingIncognitoCount = toKeep.count { it.isIncognito }
                 )
             }
+            val remainingIncognito = toKeep.count { it.isIncognito }
+            if (remainingIncognito == 0) {
+                exitIncognitoSession()
+            }
+
             if (toKeep.isEmpty()) {
                 val freshTab = BrowserTab(
                     isIncognito = false,
@@ -461,18 +514,39 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 val activeStillExists = toKeep.any { it.id == state.activeTabId }
                 val nextActive = if (activeStillExists) state.activeTabId else toKeep.last().id
+                val nextTab = toKeep.first { t -> t.id == nextActive }
+                if (!nextTab.isIncognito) {
+                    exitIncognitoSession()
+                }
                 _uiState.update {
                     it.copy(
                         tabs = toKeep,
                         activeTabId = nextActive,
-                        tabFilter = if (toKeep.first { t -> t.id == nextActive }.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
+                        tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
                         isToolbarHidden = false
                     )
                 }
                 webViewPool.pauseInactiveExcept(nextActive)
             }
-            showMessage("Đã đóng ${toClose.size} tab")
+            if (incognitoOnly) {
+                showMessage("Đã xóa sạch ${toClose.size} tab ẩn danh & dữ liệu phiên")
+            } else {
+                showMessage("Đã đóng ${toClose.size} tab")
+            }
         }
+    }
+
+    /**
+     * Quick bottom-bar wipe action: closes every Incognito tab, wipes cookies/cache/storage,
+     * restores Normal cookies, and returns immediately to Normal mode.
+     */
+    fun wipeAllIncognitoTabs() {
+        val incognitoTabs = _uiState.value.tabs.filter { it.isIncognito }
+        if (incognitoTabs.isEmpty()) {
+            exitIncognitoSession()
+            return
+        }
+        closeAllTabs(incognitoOnly = true)
     }
 
     /**
@@ -488,6 +562,47 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } else {
             openNewTab(isIncognito = goingIncognito)
             showMessage(if (goingIncognito) "Đã mở tab Ẩn danh mới" else "Đã mở tab thường mới")
+        }
+    }
+
+    fun dismissIncognitoSplash() {
+        splashDismissJob?.cancel()
+        _uiState.update { it.copy(showIncognitoSplash = false) }
+    }
+
+    fun unlockIncognitoPrivacy() {
+        _uiState.update { it.copy(isIncognitoPrivacyLocked = false) }
+    }
+
+    private fun enterIncognitoWithNormalBackup(currentTabs: List<BrowserTab>, showSplash: Boolean) {
+        if (!cookieIsolator.isIncognitoSessionActive) {
+            val urlsToPreserve = (
+                currentTabs.filter { !it.isIncognito && !it.isHome }.map { it.url } +
+                    speedDials.value.map { it.url } +
+                    history.value.take(30).map { it.url }
+                ).filter { it.isNotBlank() }.distinct()
+            cookieIsolator.enterIncognitoSession(urlsToPreserve)
+        }
+        if (showSplash) {
+            splashDismissJob?.cancel()
+            _uiState.update { it.copy(showIncognitoSplash = true) }
+            splashDismissJob = viewModelScope.launch {
+                delay(950L)
+                _uiState.update { it.copy(showIncognitoSplash = false) }
+            }
+        }
+    }
+
+    private fun exitIncognitoSession() {
+        splashDismissJob?.cancel()
+        if (cookieIsolator.isIncognitoSessionActive) {
+            cookieIsolator.exitIncognitoAndRestoreNormal()
+        }
+        _uiState.update {
+            it.copy(
+                showIncognitoSplash = false,
+                isIncognitoPrivacyLocked = false
+            )
         }
     }
 
@@ -630,7 +745,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         url: String,
         userAgent: String = "",
         contentDisposition: String = "",
-        mimeType: String = "application/octet-stream"
+        mimeType: String = "application/octet-stream",
+        isIncognito: Boolean = _uiState.value.activeTab.isIncognito
     ) {
         val enqueued = runCatching {
             WebViewPoolManager.enqueueSystemDownload(
@@ -638,7 +754,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 url = url,
                 userAgent = userAgent,
                 contentDisposition = contentDisposition,
-                mimeType = mimeType
+                mimeType = mimeType,
+                isIncognito = isIncognito
             )
         }.getOrNull()
 
@@ -647,15 +764,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val (sysId, fileName) = enqueued
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.addDownload(
-                systemDownloadId = sysId,
-                fileName = fileName,
-                url = url,
-                mimeType = mimeType
-            )
+        if (isIncognito) {
+            showMessage("Đang tải tệp ẩn danh (ẩn khỏi lịch sử chung): $fileName")
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.addDownload(
+                    systemDownloadId = sysId,
+                    fileName = fileName,
+                    url = url,
+                    mimeType = mimeType
+                )
+            }
+            showMessage("Đang tải: $fileName")
         }
-        showMessage("Đang tải: $fileName")
     }
 
     fun deleteDownloadRecord(id: Long) {
@@ -718,6 +839,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppPaused() {
         webViewPool.pauseAll()
+        lockIfInIncognitoContext()
+    }
+
+    fun onAppFocusLost() {
+        lockIfInIncognitoContext()
+    }
+
+    private fun lockIfInIncognitoContext() {
+        val state = _uiState.value
+        val inIncognitoContext = state.activeTab.isIncognito ||
+            (state.activeSheet == BrowserSheet.TAB_SWITCHER && state.tabFilter == TabFilter.INCOGNITO)
+        if (inIncognitoContext && !state.isIncognitoPrivacyLocked) {
+            _uiState.update { it.copy(isIncognitoPrivacyLocked = true) }
+        }
     }
 
     fun onAppResumed() {
@@ -826,7 +961,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         updatePollJob?.cancel()
         updatePollJob = viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
-                val snapshot = AppUpdater.queryDownloadProgress(appContext, downloadId)
+                val snapshot = runCatching {
+                    AppUpdater.queryDownloadProgress(appContext, downloadId)
+                }.getOrNull()
                 if (snapshot != null) {
                     when (snapshot.status) {
                         DownloadManager.STATUS_SUCCESSFUL -> {
@@ -877,7 +1014,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         super.onCleared()
         updatePollJob?.cancel()
+        splashDismissJob?.cancel()
         runCatching { appContext.unregisterReceiver(downloadCompleteReceiver) }
         webViewPool.destroyAll(clearIncognito = true)
+        if (cookieIsolator.isIncognitoSessionActive) {
+            cookieIsolator.exitIncognitoAndRestoreNormal()
+        }
     }
 }

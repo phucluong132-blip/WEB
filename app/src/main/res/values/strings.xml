@@ -41,4 +41,11 @@
     <string name="update_now">Cập nhật ngay</string>
     <string name="install_apk">Cài đặt ngay</string>
     <string name="grant_install_permission">Cấp quyền cài đặt</string>
+    <string name="incognito_splash_title">Phiên Ẩn danh đã kích hoạt</string>
+    <string name="incognito_splash_subtitle">Cookie tách biệt • Chống chụp màn hình • Tự xóa khi đóng</string>
+    <string name="incognito_lock_title">Phiên Ẩn danh đang được che bảo mật</string>
+    <string name="incognito_lock_subtitle">Nội dung duyệt web riêng tư đã được ẩn khi bạn rời khỏi ứng dụng.</string>
+    <string name="incognito_unlock_button">Tiếp tục duyệt ẩn danh</string>
+    <string name="incognito_wipe_all_button">Đóng &amp; xóa sạch tab ẩn danh</string>
+    <string name="incognito_strip_label">PHIÊN ẨN DANH • ĐANG BẢO VỆ</string>
 </resources>

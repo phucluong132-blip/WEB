@@ -1,0 +1,397 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.browser.BrowserSheet
+import com.example.browser.BrowserTab
+import com.example.ui.BrowserViewModel
+import com.example.ui.components.AboutSettingsScreen
+import com.example.ui.components.BookmarksScreen
+import com.example.ui.components.BottomBrowserBar
+import com.example.ui.components.BrowserMenuSheet
+import com.example.ui.components.DownloadsScreen
+import com.example.ui.components.HistoryScreen
+import com.example.ui.components.HomeScreen
+import com.example.ui.components.OmniboxSheet
+import com.example.ui.components.ReaderModeScreen
+import com.example.ui.components.TabSwitcherSheet
+import com.example.ui.components.UpdateAvailableDialog
+import com.example.ui.theme.VeloBrowserTheme
+import com.example.update.AppUpdater
+import com.example.update.UpdateDownloadState
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: BrowserViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIncomingIntent(intent)
+
+        setContent {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+            val history by viewModel.history.collectAsStateWithLifecycle()
+            val speedDials by viewModel.speedDials.collectAsStateWithLifecycle()
+            val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+            val isBookmarked by viewModel.isCurrentPageBookmarked.collectAsStateWithLifecycle()
+
+            val activeTab = uiState.activeTab
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val snackbarHostState = remember { SnackbarHostState() }
+            val context = LocalContext.current
+
+            var canInstallPackages by remember {
+                mutableStateOf(AppUpdater.canRequestPackageInstalls(context))
+            }
+
+            fun launchApkInstaller(apkFile: File) {
+                if (AppUpdater.canRequestPackageInstalls(context)) {
+                    val installIntent = AppUpdater.createInstallApkIntent(context, apkFile)
+                    val launched = runCatching { context.startActivity(installIntent) }.isSuccess
+                    if (!launched) {
+                        viewModel.showMessage("Không thể mở trình cài đặt gói ứng dụng")
+                    }
+                } else {
+                    viewModel.showMessage("Vui lòng cấp quyền cài đặt ứng dụng để tiếp tục")
+                }
+            }
+
+            val installPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                val granted = AppUpdater.canRequestPackageInstalls(context)
+                canInstallPackages = granted
+                val readyState = uiState.updateDownloadState
+                if (granted && readyState is UpdateDownloadState.ReadyToInstall) {
+                    launchApkInstaller(readyState.apkFile)
+                }
+            }
+
+            fun requestInstallPermissionOrLaunch(apkFile: File?) {
+                if (AppUpdater.canRequestPackageInstalls(context)) {
+                    canInstallPackages = true
+                    if (apkFile != null) {
+                        launchApkInstaller(apkFile)
+                    }
+                } else {
+                    val settingsIntent = AppUpdater.createUnknownSourcesIntent(context)
+                    if (settingsIntent != null) {
+                        installPermissionLauncher.launch(settingsIntent)
+                    }
+                }
+            }
+
+            LaunchedEffect(uiState.pendingAutoInstallFile) {
+                val apkFile = uiState.pendingAutoInstallFile ?: return@LaunchedEffect
+                viewModel.consumePendingAutoInstall()
+                canInstallPackages = AppUpdater.canRequestPackageInstalls(context)
+                if (canInstallPackages) {
+                    launchApkInstaller(apkFile)
+                } else {
+                    requestInstallPermissionOrLaunch(apkFile)
+                }
+            }
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE -> viewModel.onAppPaused()
+                        Lifecycle.Event.ON_RESUME -> {
+                            canInstallPackages = AppUpdater.canRequestPackageInstalls(context)
+                            viewModel.onAppResumed()
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            LaunchedEffect(uiState.snackbarMessage) {
+                val msg = uiState.snackbarMessage
+                if (!msg.isNullOrBlank()) {
+                    snackbarHostState.showSnackbar(msg)
+                    viewModel.clearSnackbar()
+                }
+            }
+
+            VeloBrowserTheme(isIncognito = activeTab.isIncognito) {
+                BackHandler(
+                    enabled = uiState.activeSheet != BrowserSheet.NONE || !activeTab.isHome
+                ) {
+                    viewModel.goBack()
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    if (activeTab.isHome) {
+                        HomeScreen(
+                            isIncognito = activeTab.isIncognito,
+                            isAdBlockEnabled = uiState.isAdBlockEnabled,
+                            totalAdsBlocked = uiState.totalAdsBlocked,
+                            speedDials = speedDials,
+                            onSearchClick = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
+                            onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
+                            onSaveSpeedDial = viewModel::saveSpeedDial,
+                            onDeleteSpeedDial = viewModel::deleteSpeedDial,
+                            onToggleIncognito = viewModel::toggleIncognitoOneTap
+                        )
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Subtle safe status bar spacer so web page content never clips behind camera cutout
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                                    .background(MaterialTheme.colorScheme.surface)
+                            )
+                            WebPageContainer(
+                                activeTab = activeTab,
+                                viewModel = viewModel,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    // Bottom Ergonomic URL Bar + Navigation Bar (with Scroll-to-Hide)
+                    BottomBrowserBar(
+                        activeTab = activeTab,
+                        tabCount = uiState.tabs.size,
+                        isToolbarHidden = uiState.isToolbarHidden,
+                        onOmniboxClick = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
+                        onBackClick = { viewModel.goBack() },
+                        onForwardClick = { viewModel.goForward() },
+                        onHomeClick = { viewModel.goHome() },
+                        onReloadOrStopClick = { viewModel.reloadOrStop() },
+                        onReaderModeClick = { viewModel.openReaderMode() },
+                        onIncognitoToggleClick = { viewModel.toggleIncognitoOneTap() },
+                        onTabSwitcherClick = { viewModel.openSheet(BrowserSheet.TAB_SWITCHER) },
+                        onMenuClick = { viewModel.openSheet(BrowserSheet.MENU) },
+                        onRevealToolbarClick = { viewModel.revealToolbar() },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+
+                    // Snackbar positioned safely above bottom bar
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+
+                    // Active Sheet / Fullscreen Overlays
+                    when (uiState.activeSheet) {
+                        BrowserSheet.TAB_SWITCHER -> {
+                            TabSwitcherSheet(
+                                tabs = uiState.tabs,
+                                activeTabId = uiState.activeTabId,
+                                tabFilter = uiState.tabFilter,
+                                onFilterChange = viewModel::setTabFilter,
+                                onSelectTab = viewModel::selectTab,
+                                onCloseTab = viewModel::closeTab,
+                                onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
+                                onCloseAllTabs = viewModel::closeAllTabs,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.OMNIBOX -> {
+                            OmniboxSheet(
+                                query = uiState.omniboxQuery,
+                                historySuggestions = uiState.omniboxSuggestions,
+                                bookmarks = bookmarks,
+                                isIncognito = activeTab.isIncognito,
+                                onQueryChange = viewModel::updateOmniboxQuery,
+                                onSubmit = viewModel::navigateTo,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.MENU -> {
+                            BrowserMenuSheet(
+                                activeTab = activeTab,
+                                isBookmarked = isBookmarked,
+                                isAdBlockEnabled = uiState.isAdBlockEnabled,
+                                isScrollToolbarEnabled = uiState.isScrollToolbarEnabled,
+                                totalAdsBlocked = uiState.totalAdsBlocked,
+                                onDismiss = viewModel::closeSheet,
+                                onToggleBookmark = viewModel::toggleBookmarkForCurrentPage,
+                                onReload = viewModel::reloadOrStop,
+                                onShare = {
+                                    viewModel.createShareIntent()?.let { shareIntent ->
+                                        runCatching { context.startActivity(shareIntent) }
+                                    }
+                                },
+                                onCopyUrl = viewModel::copyCurrentUrl,
+                                onToggleDesktopMode = viewModel::toggleDesktopMode,
+                                onOpenReaderMode = viewModel::openReaderMode,
+                                onToggleIncognito = viewModel::toggleIncognitoOneTap,
+                                onToggleAdBlock = viewModel::toggleAdBlock,
+                                onToggleScrollToolbar = viewModel::toggleScrollToolbar,
+                                onOpenBookmarks = { viewModel.openSheet(BrowserSheet.BOOKMARKS) },
+                                onOpenHistory = { viewModel.openSheet(BrowserSheet.HISTORY) },
+                                onOpenDownloads = { viewModel.openSheet(BrowserSheet.DOWNLOADS) },
+                                onOpenAboutSettings = { viewModel.openSheet(BrowserSheet.ABOUT_SETTINGS) }
+                            )
+                        }
+
+                        BrowserSheet.BOOKMARKS -> {
+                            BookmarksScreen(
+                                bookmarks = bookmarks,
+                                onOpenUrl = viewModel::navigateTo,
+                                onDeleteBookmark = viewModel::deleteBookmark,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.HISTORY -> {
+                            HistoryScreen(
+                                history = history,
+                                onOpenUrl = viewModel::navigateTo,
+                                onDeleteHistoryItem = viewModel::deleteHistoryItem,
+                                onClearAll = viewModel::clearHistory,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.DOWNLOADS -> {
+                            DownloadsScreen(
+                                downloads = downloads,
+                                onOpenDownload = viewModel::openDownloadedFile,
+                                onDeleteDownload = viewModel::deleteDownloadRecord,
+                                onClearAll = viewModel::clearDownloadRecords,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.READER -> {
+                            ReaderModeScreen(
+                                article = uiState.readerArticle,
+                                isLoading = uiState.isReaderLoading,
+                                fontSizeSp = uiState.readerFontSizeSp,
+                                themePreset = uiState.readerTheme,
+                                onAdjustFontSize = viewModel::adjustReaderFontSize,
+                                onSelectTheme = viewModel::setReaderTheme,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.ABOUT_SETTINGS -> {
+                            AboutSettingsScreen(
+                                configUrl = uiState.updateConfigUrl,
+                                isCheckingUpdate = uiState.isCheckingUpdate,
+                                updateStatusMessage = uiState.updateStatusMessage,
+                                availableUpdate = uiState.availableUpdate,
+                                onSaveConfigUrl = viewModel::saveUpdateConfigUrl,
+                                onCheckUpdates = { viewModel.checkForUpdates(isManual = true) },
+                                onOpenUpdateDialog = viewModel::openUpdateDialog,
+                                onDismiss = viewModel::closeSheet
+                            )
+                        }
+
+                        BrowserSheet.NONE -> Unit
+                    }
+
+                    val updateMeta = uiState.availableUpdate
+                    if (uiState.showUpdateDialog && updateMeta != null) {
+                        UpdateAvailableDialog(
+                            metadata = updateMeta,
+                            downloadState = uiState.updateDownloadState,
+                            canInstallPackages = canInstallPackages,
+                            onDismiss = viewModel::dismissUpdateDialog,
+                            onStartDownload = viewModel::startUpdateDownload,
+                            onInstallApk = { apkFile -> launchApkInstaller(apkFile) },
+                            onRequestInstallPermission = {
+                                val ready = uiState.updateDownloadState as? UpdateDownloadState.ReadyToInstall
+                                requestInstallPermissionOrLaunch(ready?.apkFile)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val url = intent.dataString
+            if (!url.isNullOrBlank()) {
+                viewModel.openNewTab(isIncognito = false, initialUrl = url)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WebPageContainer(
+    activeTab: BrowserTab,
+    viewModel: BrowserViewModel,
+    modifier: Modifier = Modifier
+) {
+    AndroidView(
+        factory = { context ->
+            FrameLayout(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+        },
+        update = { container ->
+            val targetWebView = viewModel.getOrCreateActiveWebView(activeTab)
+            val currentChild = if (container.childCount > 0) container.getChildAt(0) else null
+            if (currentChild !== targetWebView) {
+                container.removeAllViews()
+                (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
+                container.addView(targetWebView)
+            }
+        },
+        modifier = modifier
+    )
+}

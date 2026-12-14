@@ -1,0 +1,6 @@
+{
+  "name": "Velo",
+  "description": "Trình duyệt web Android gốc siêu nhẹ, tối giản với Material You, chặn quảng cáo và duyệt ẩn danh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

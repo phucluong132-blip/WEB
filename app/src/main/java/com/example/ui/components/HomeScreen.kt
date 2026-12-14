@@ -64,9 +64,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SpeedDialEntity
+import com.example.ui.theme.LocalVeloResponsive
 import com.example.ui.theme.SpeedDialPalette
 
 @Composable
@@ -82,6 +84,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
+    val responsive = LocalVeloResponsive.current
     var editingDial by remember { mutableStateOf<SpeedDialEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
@@ -122,14 +125,14 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = responsive.screenHorizontalPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Top Compact Status Pills: AdBlock Counter + 1-Tap Incognito Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = responsive.maxSheetWidth)
                     .padding(top = 8.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -160,7 +163,9 @@ fun HomeScreen(
                         Text(
                             text = if (isAdBlockEnabled) "Đã chặn $totalAdsBlocked" else "Chặn QC: Tắt",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -211,7 +216,9 @@ fun HomeScreen(
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
-                                }
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -223,9 +230,9 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 520.dp)
+                        .widthIn(max = responsive.maxSheetWidth)
                         .weight(1f)
-                        .padding(bottom = 148.dp),
+                        .padding(bottom = responsive.homeBottomClearance),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -236,18 +243,18 @@ fun HomeScreen(
                             width = 1.dp,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                         ),
-                        modifier = Modifier.size(72.dp)
+                        modifier = Modifier.size(if (responsive.isShortHeight) 60.dp else 72.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.VisibilityOff,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(if (responsive.isShortHeight) 28.dp else 34.dp)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 14.dp else 20.dp))
                     Text(
                         text = stringResource(R.string.incognito_banner),
                         style = MaterialTheme.typography.headlineMedium,
@@ -263,7 +270,7 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(26.dp))
+                    Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 16.dp else 24.dp))
 
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -275,8 +282,8 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(if (responsive.isShortHeight) 14.dp else 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "• Cookie & bộ nhớ tạm được cô lập hoàn toàn",
@@ -297,39 +304,46 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Breathable Safari / Arc-inspired Normal Home: Wordmark + Neat 4-Column Squircle Speed Dial
+                // Responsive Safari / Arc-inspired Normal Home: Wordmark + Adaptive Squircle Speed Dial
+                val columns = responsive.speedDialColumns
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(columns),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 560.dp)
+                        .widthIn(max = responsive.maxSheetWidth)
                         .weight(1f),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 148.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = responsive.homeBottomClearance),
+                    horizontalArrangement = Arrangement.spacedBy(responsive.speedDialSpacing),
+                    verticalArrangement = Arrangement.spacedBy(responsive.speedDialSpacing + 4.dp)
                 ) {
-                    item(span = { GridItemSpan(4) }) {
+                    item(span = { GridItemSpan(columns) }) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 26.dp, bottom = 22.dp),
+                                .padding(
+                                    top = responsive.homeBrandTopPadding,
+                                    bottom = responsive.homeBrandBottomPadding
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
                                 text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.displayLarge,
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = responsive.homeBrandFontSize
+                                ),
                                 color = MaterialTheme.colorScheme.onBackground
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = stringResource(R.string.home_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
 
-                    item(span = { GridItemSpan(4) }) {
+                    item(span = { GridItemSpan(columns) }) {
                         Text(
                             text = stringResource(R.string.speed_dial_title),
                             style = MaterialTheme.typography.titleMedium,
@@ -341,6 +355,8 @@ fun HomeScreen(
                     items(speedDials, key = { it.id }) { dial ->
                         SpeedDialTile(
                             dial = dial,
+                            tileSize = responsive.speedDialTileSize,
+                            cornerRadius = responsive.speedDialCornerRadius,
                             onClick = { onSpeedDialClick(dial) },
                             onLongClick = { editingDial = dial }
                         )
@@ -350,20 +366,20 @@ fun HomeScreen(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(RoundedCornerShape(responsive.speedDialCornerRadius))
                                 .minimumInteractiveComponentSize()
                                 .clickable { showAddDialog = true }
                                 .padding(vertical = 4.dp)
                                 .testTag("add_speed_dial_button")
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(responsive.speedDialCornerRadius),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
                                 ),
-                                modifier = Modifier.size(62.dp)
+                                modifier = Modifier.size(responsive.speedDialTileSize)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -374,7 +390,7 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = stringResource(R.string.add_shortcut),
                                 style = MaterialTheme.typography.labelMedium,
@@ -414,16 +430,19 @@ fun HomeScreen(
 @Composable
 private fun SpeedDialTile(
     dial: SpeedDialEntity,
+    tileSize: Dp,
+    cornerRadius: Dp,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val accent = Color(dial.accentHex)
     val initial = dial.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "W"
+    val innerBadgeSize = tileSize * 0.64f
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .minimumInteractiveComponentSize()
             .combinedClickable(
                 onClick = onClick,
@@ -433,20 +452,20 @@ private fun SpeedDialTile(
             .testTag("speed_dial_${dial.id}")
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(cornerRadius),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             tonalElevation = 2.dp,
             border = BorderStroke(
                 width = 0.75.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
             ),
-            modifier = Modifier.size(62.dp)
+            modifier = Modifier.size(tileSize)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(innerBadgeSize)
+                        .clip(RoundedCornerShape(cornerRadius * 0.62f))
                         .background(accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -459,7 +478,7 @@ private fun SpeedDialTile(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = dial.title,
             style = MaterialTheme.typography.labelMedium,

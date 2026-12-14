@@ -4,6 +4,10 @@ import com.example.browser.AdBlocker
 import com.example.browser.IncognitoCookieIsolator
 import com.example.browser.ReaderExtractor
 import com.example.browser.UrlUtils
+import com.example.browser.WebViewPoolManager
+import androidx.compose.ui.unit.dp
+import com.example.ui.theme.VeloWidthTier
+import com.example.ui.theme.computeResponsiveMetrics
 import com.example.update.AppUpdater
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,11 +24,19 @@ import org.robolectric.annotation.Config
 class BrowserCoreUnitTest {
 
     @Test
-    fun adBlocker_blocksKnownTrackersAndSubdomains() {
+    fun adBlocker_blocksKnownTrackersAndAllowsCaptchas() {
         assertTrue(AdBlocker.isBlocked("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "vnexpress.net"))
         assertTrue(AdBlocker.isBlocked("https://stats.g.doubleclick.net/r/collect", "example.com"))
         assertTrue(AdBlocker.isBlocked("https://analytics.google-analytics.com/collect", "wikipedia.org"))
         assertFalse(AdBlocker.isBlocked("https://vi.wikipedia.org/wiki/Android", "vi.wikipedia.org"))
+
+        // Captcha providers & challenge scripts must never be blocked
+        assertFalse(AdBlocker.isBlocked("https://www.google.com/recaptcha/api.js", "example.com"))
+        assertFalse(AdBlocker.isBlocked("https://www.gstatic.com/recaptcha/releases/abc/recaptcha__vi.js", "example.com"))
+        assertFalse(AdBlocker.isBlocked("https://www.recaptcha.net/recaptcha/api2/anchor", "example.com"))
+        assertFalse(AdBlocker.isBlocked("https://challenges.cloudflare.com/turnstile/v0/api.js", "example.com"))
+        assertFalse(AdBlocker.isBlocked("https://example.org/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1", "example.org"))
+        assertFalse(AdBlocker.isBlocked("https://js.hcaptcha.com/1/api.js", "example.com"))
     }
 
     @Test
@@ -91,5 +103,49 @@ class BrowserCoreUnitTest {
         val cookies = IncognitoCookieIsolator.splitCookieHeader("session=abc123; theme=dark; invalid; pref=1=2")
         assertEquals(listOf("session=abc123", "theme=dark", "pref=1=2"), cookies)
         assertTrue(IncognitoCookieIsolator.splitCookieHeader("   ").isEmpty())
+    }
+
+    @Test
+    fun webViewUserAgent_stripsWvAndVersionMarkers() {
+        val raw = "Mozilla/5.0 (Linux; Android 14; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36"
+        val cleaned = WebViewPoolManager.stripWebViewMarker(raw)
+        assertFalse(cleaned.contains("; wv"))
+        assertFalse(cleaned.contains("Version/4.0"))
+        assertTrue(cleaned.contains("Chrome/131.0.6778.39"))
+    }
+
+    @Test
+    fun appUpdater_stripsUtf8BomWhenParsing() {
+        val bomJson = "\uFEFF{\"versionCode\": 2, \"versionName\": \"1.1\", \"changelog\": [\"Fix\"], \"apkUrl\": \"https://example.com/app.apk\"}"
+        val parsed = AppUpdater.parseVersionJson(bomJson)
+        assertNotNull(parsed)
+        assertEquals(2, parsed?.versionCode)
+    }
+
+    @Test
+    fun appUpdater_validatesApkZipMagicBytes() {
+        assertTrue(AppUpdater.hasApkZipMagicBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04)))
+        assertFalse(AppUpdater.hasApkZipMagicBytes("<!DOCTYPE html>".toByteArray()))
+        assertFalse(AppUpdater.hasApkZipMagicBytes(byteArrayOf(0x50)))
+    }
+
+    @Test
+    fun responsiveMetrics_adaptsAcrossPhoneAndTabletWidths() {
+        val narrow = computeResponsiveMetrics(maxWidth = 320.dp, maxHeight = 580.dp)
+        assertEquals(VeloWidthTier.COMPACT_NARROW, narrow.widthTier)
+        assertTrue(narrow.isShortHeight)
+        assertEquals(3, narrow.speedDialColumns)
+        assertEquals(3, narrow.menuGridColumns)
+
+        val standard = computeResponsiveMetrics(maxWidth = 411.dp, maxHeight = 890.dp)
+        assertEquals(VeloWidthTier.COMPACT_STANDARD, standard.widthTier)
+        assertFalse(standard.isShortHeight)
+        assertEquals(4, standard.speedDialColumns)
+        assertEquals(4, standard.menuGridColumns)
+
+        val expanded = computeResponsiveMetrics(maxWidth = 720.dp, maxHeight = 1024.dp)
+        assertEquals(VeloWidthTier.EXPANDED, expanded.widthTier)
+        assertEquals(5, expanded.speedDialColumns)
+        assertTrue(expanded.homeBrandFontSize > narrow.homeBrandFontSize)
     }
 }

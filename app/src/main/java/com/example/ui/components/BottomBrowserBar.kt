@@ -58,6 +58,7 @@ import com.example.R
 import com.example.browser.BrowserTab
 import com.example.browser.UrlUtils
 import com.example.ui.theme.IncognitoAlertAccent
+import com.example.ui.theme.LocalVeloResponsive
 
 @Composable
 fun BottomBrowserBar(
@@ -75,6 +76,8 @@ fun BottomBrowserBar(
     onRevealToolbarClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val responsive = LocalVeloResponsive.current
+
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
@@ -95,21 +98,24 @@ fun BottomBrowserBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(
+                        horizontal = responsive.bottomDockHorizontalPadding,
+                        vertical = responsive.bottomDockVerticalPadding
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                     tonalElevation = 4.dp,
                     shadowElevation = 10.dp,
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(26.dp),
                     border = BorderStroke(
                         width = 0.75.dp,
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 600.dp)
+                        .widthIn(max = responsive.maxSheetWidth)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (activeTab.isLoading && !activeTab.isHome) {
@@ -126,7 +132,7 @@ fun BottomBrowserBar(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             // Single Unified Omni-bar Pill
                             Surface(
@@ -134,7 +140,7 @@ fun BottomBrowserBar(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp)
+                                    .height(responsive.omniboxPillHeight)
                                     .clip(RoundedCornerShape(22.dp))
                                     .clickable(onClick = onOmniboxClick)
                                     .testTag("bottom_url_bar")
@@ -142,7 +148,7 @@ fun BottomBrowserBar(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 6.dp),
+                                        .padding(start = 14.dp, end = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -162,7 +168,7 @@ fun BottomBrowserBar(
                                         modifier = Modifier.size(18.dp)
                                     )
 
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
 
                                     Text(
                                         text = if (activeTab.isHome) {
@@ -174,7 +180,9 @@ fun BottomBrowserBar(
                                         } else {
                                             UrlUtils.extractDisplayDomain(activeTab.url).ifBlank { activeTab.title }
                                         },
-                                        style = MaterialTheme.typography.bodyLarge,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = responsive.omniboxTextSize
+                                        ),
                                         color = if (activeTab.isHome) {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         } else {

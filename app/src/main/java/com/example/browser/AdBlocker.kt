@@ -117,6 +117,24 @@ object AdBlocker {
         "doubleclick.net"
     )
 
+    private val captchaAllowHosts = arrayOf(
+        "recaptcha.net",
+        "gstatic.com",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
+        "geetest.com",
+        "mtcaptcha.com"
+    )
+
+    private val captchaAllowPathKeywords = arrayOf(
+        "/recaptcha/",
+        "/cdn-cgi/challenge",
+        "/hcaptcha/",
+        "/turnstile/"
+    )
+
     fun isBlocked(url: String, mainPageHost: String?): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase() ?: return false
@@ -126,6 +144,19 @@ object AdBlocker {
         // Never block the primary domain the user intentionally navigated to
         if (mainPageHost != null && host == mainPageHost.lowercase().removePrefix("www.")) {
             return false
+        }
+
+        // Never block Captcha, Turnstile, or security verification resources
+        for (allowHost in captchaAllowHosts) {
+            if (host == allowHost || host.endsWith(".$allowHost")) {
+                return false
+            }
+        }
+        val lowerUrl = url.lowercase()
+        for (allowKeyword in captchaAllowPathKeywords) {
+            if (lowerUrl.contains(allowKeyword)) {
+                return false
+            }
         }
 
         // Check exact host and parent domain suffixes
@@ -140,7 +171,6 @@ object AdBlocker {
             }
         }
 
-        val lowerUrl = url.lowercase()
         for (keyword in blockedPathKeywords) {
             if (lowerUrl.contains(keyword)) return true
         }

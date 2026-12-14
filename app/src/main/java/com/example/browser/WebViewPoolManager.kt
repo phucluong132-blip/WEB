@@ -5,8 +5,6 @@ import android.app.ActivityManager
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -33,6 +31,7 @@ interface WebViewEventCallbacks {
     fun onAdBlocked(tabId: String)
     fun onScrollDirectionChanged(tabId: String, hideToolbar: Boolean)
     fun onRendererCrashed(tabId: String)
+    fun onFindResults(tabId: String, activeMatchOrdinal: Int, numberOfMatches: Int)
     fun onDownloadRequested(
         tabId: String,
         isIncognito: Boolean,
@@ -50,6 +49,7 @@ interface WebViewEventCallbacks {
 class WebViewPoolManager(
     private val context: Context,
     private val isAdBlockEnabledProvider: () -> Boolean,
+    private val isDarkWebEnabledProvider: () -> Boolean,
     private val callbacks: WebViewEventCallbacks
 ) {
     private val maxPooledViews: Int = run {
@@ -166,6 +166,43 @@ class WebViewPoolManager(
         }
     }
 
+    fun findInPage(tabId: String, query: String) {
+        val webView = pool[tabId] ?: return
+        if (query.isBlank()) {
+            webView.clearMatches()
+            callbacks.onFindResults(tabId, 0, 0)
+            return
+        }
+        webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            if (isDoneCounting) {
+                callbacks.onFindResults(tabId, activeMatchOrdinal, numberOfMatches)
+            }
+        }
+        webView.findAllAsync(query)
+    }
+
+    fun findNext(tabId: String, forward: Boolean) {
+        pool[tabId]?.findNext(forward)
+    }
+
+    fun clearFindInPage(tabId: String) {
+        pool[tabId]?.clearMatches()
+    }
+
+    fun applyDarkWebToAll(enabled: Boolean) {
+        pool.values.forEach { webView ->
+            applyDarkWeb(webView, enabled)
+        }
+    }
+
+    private fun applyDarkWeb(webView: WebView, enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { webView.settings.isAlgorithmicDarkeningAllowed = enabled }
+        }
+        val script = if (enabled) DARK_WEB_ENABLE_JS else DARK_WEB_DISABLE_JS
+        webView.evaluateJavascript(script, null)
+    }
+
     private fun clearIncognitoFootprint() {
         runCatching {
             CookieManager.getInstance().removeSessionCookies(null)
@@ -205,10 +242,8 @@ class WebViewPoolManager(
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
-        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
         settings.domStorageEnabled = true
-        @Suppress("DEPRECATION")
-        settings.databaseEnabled = false
         settings.setGeolocationEnabled(false)
         @Suppress("DEPRECATION")
         settings.saveFormData = false
@@ -232,7 +267,9 @@ class WebViewPoolManager(
         applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)
 
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+        // Third-party cookies are required by embedded reCAPTCHA, Cloudflare Turnstile, and hCaptcha iframes.
+        // Incognito sessions remain isolated and wiped by IncognitoCookieIsolator on exit.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         var lastScrollY = 0
         var accumulatedDelta = 0
@@ -283,6 +320,9 @@ class WebViewPoolManager(
                     }
                     return false
                 }
+                if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") {
+                    return false
+                }
                 // Handle tel:, mailto:, etc. safely via external Intent
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
@@ -318,9 +358,13 @@ class WebViewPoolManager(
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url ?: view?.url.orEmpty()
                 if (safeUrl == "about:blank") return
+                runCatching { CookieManager.getInstance().flush() }
                 val title = view?.title?.takeIf { it.isNotBlank() } ?: UrlUtils.extractDisplayDomain(safeUrl)
                 if (isAdBlockEnabledProvider()) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_CLEANUP_JS, null)
+                }
+                if (view != null && isDarkWebEnabledProvider()) {
+                    applyDarkWeb(view, true)
                 }
                 callbacks.onPageFinished(
                     tabId = tab.id,
@@ -359,6 +403,10 @@ class WebViewPoolManager(
         return webView
     }
 
+    private val cleanMobileUserAgent: String by lazy {
+        buildCleanMobileUserAgent(context)
+    }
+
     private fun applyDesktopModeIfNeeded(webView: WebView, tabId: String, desktop: Boolean) {
         if (activeDesktopFlags[tabId] == desktop) return
         activeDesktopFlags[tabId] = desktop
@@ -368,31 +416,70 @@ class WebViewPoolManager(
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
         } else {
-            settings.userAgentString = null // Default mobile WebView UA
+            settings.userAgentString = cleanMobileUserAgent
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
         }
     }
 
     private fun updateCacheMode(webView: WebView, isIncognito: Boolean) {
-        webView.settings.cacheMode = when {
-            isIncognito -> WebSettings.LOAD_NO_CACHE
-            isNetworkAvailable() -> WebSettings.LOAD_DEFAULT
-            else -> WebSettings.LOAD_CACHE_ELSE_NETWORK
+        webView.settings.cacheMode = if (isIncognito) {
+            WebSettings.LOAD_NO_CACHE
+        } else {
+            WebSettings.LOAD_DEFAULT
         }
     }
 
-    private fun isNetworkAvailable(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
     companion object {
+        private const val DARK_WEB_ENABLE_JS = """
+            (function() {
+                try {
+                    var existing = document.getElementById('velo-dark-web-style');
+                    if (existing) existing.remove();
+                    var bg = window.getComputedStyle(document.body || document.documentElement).backgroundColor;
+                    var isAlreadyDark = false;
+                    var m = bg && bg.match(/\d+/g);
+                    if (m && m.length >= 3) {
+                        var alpha = m.length >= 4 ? parseFloat(m[3]) : 1;
+                        var lum = (0.299 * (+m[0]) + 0.587 * (+m[1]) + 0.114 * (+m[2])) / 255;
+                        if (alpha > 0.2 && lum < 0.32) isAlreadyDark = true;
+                    }
+                    if (isAlreadyDark) return;
+                    var style = document.createElement('style');
+                    style.id = 'velo-dark-web-style';
+                    style.textContent = 'html { filter: invert(0.91) hue-rotate(180deg) !important; background-color: #121316 !important; } img, video, picture, canvas, svg, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }';
+                    (document.head || document.documentElement).appendChild(style);
+                } catch (e) {}
+            })();
+        """
+
+        private const val DARK_WEB_DISABLE_JS = """
+            (function() {
+                try {
+                    var existing = document.getElementById('velo-dark-web-style');
+                    if (existing) existing.remove();
+                } catch (e) {}
+            })();
+        """
+
         private const val DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        private const val MOBILE_FALLBACK_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        fun stripWebViewMarker(defaultUserAgent: String): String {
+            if (defaultUserAgent.isBlank()) return MOBILE_FALLBACK_USER_AGENT
+            return defaultUserAgent
+                .replace("; wv)", ")")
+                .replace("; wv;", ";")
+                .replace(Regex("\\s+Version/\\d+\\.\\d+"), "")
+        }
+
+        private fun buildCleanMobileUserAgent(context: Context): String {
+            val defaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
+            return stripWebViewMarker(defaultUa)
+        }
 
         fun enqueueSystemDownload(
             context: Context,

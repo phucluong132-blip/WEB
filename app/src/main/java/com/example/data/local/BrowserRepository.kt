@@ -38,12 +38,17 @@ class BrowserPreferences(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_READER_THEME, value.name).apply()
 
+    var isDarkWebEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DARK_WEB, false)
+        set(value) = prefs.edit().putBoolean(KEY_DARK_WEB, value).apply()
+
     private companion object {
         const val KEY_AD_BLOCK = "ad_block_enabled"
         const val KEY_SCROLL_TOOLBAR = "scroll_toolbar_enabled"
         const val KEY_ADS_BLOCKED_TOTAL = "ads_blocked_total"
         const val KEY_READER_FONT_SIZE = "reader_font_size"
         const val KEY_READER_THEME = "reader_theme"
+        const val KEY_DARK_WEB = "dark_web_enabled"
     }
 }
 

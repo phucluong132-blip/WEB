@@ -50,6 +50,7 @@ import com.example.ui.components.BookmarksScreen
 import com.example.ui.components.BottomBrowserBar
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.DownloadsScreen
+import com.example.ui.components.FindInPageBar
 import com.example.ui.components.HistoryScreen
 import com.example.ui.components.HomeScreen
 import com.example.ui.components.IncognitoPrivacyLockOverlay
@@ -59,6 +60,7 @@ import com.example.ui.components.OmniboxSheet
 import com.example.ui.components.ReaderModeScreen
 import com.example.ui.components.TabSwitcherSheet
 import com.example.ui.components.UpdateAvailableDialog
+import com.example.ui.theme.ProvideVeloResponsiveMetrics
 import com.example.ui.theme.VeloBrowserTheme
 import com.example.update.AppUpdater
 import com.example.update.UpdateDownloadState
@@ -182,6 +184,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(
                     enabled = uiState.isIncognitoPrivacyLocked ||
                         uiState.activeSheet != BrowserSheet.NONE ||
+                        uiState.isFindInPageVisible ||
                         !activeTab.isHome
                 ) {
                     if (!uiState.isIncognitoPrivacyLocked) {
@@ -189,51 +192,68 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    if (activeTab.isHome) {
-                        HomeScreen(
-                            isIncognito = activeTab.isIncognito,
-                            isAdBlockEnabled = uiState.isAdBlockEnabled,
-                            totalAdsBlocked = uiState.totalAdsBlocked,
-                            speedDials = speedDials,
-                            onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
-                            onSaveSpeedDial = viewModel::saveSpeedDial,
-                            onDeleteSpeedDial = viewModel::deleteSpeedDial,
-                            onToggleIncognito = viewModel::toggleIncognitoOneTap
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .imePadding()
-                        ) {
-                            if (activeTab.isIncognito) {
-                                IncognitoTopStatusBar(
-                                    incognitoTabCount = uiState.tabs.count { it.isIncognito },
-                                    onWipeAllIncognito = viewModel::wipeAllIncognitoTabs
-                                )
-                            } else {
-                                // Subtle safe status bar spacer so web page content never clips behind camera cutout
+                ProvideVeloResponsiveMetrics {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        if (activeTab.isHome) {
+                            HomeScreen(
+                                isIncognito = activeTab.isIncognito,
+                                isAdBlockEnabled = uiState.isAdBlockEnabled,
+                                totalAdsBlocked = uiState.totalAdsBlocked,
+                                speedDials = speedDials,
+                                onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
+                                onSaveSpeedDial = viewModel::saveSpeedDial,
+                                onDeleteSpeedDial = viewModel::deleteSpeedDial,
+                                onToggleIncognito = viewModel::toggleIncognitoOneTap
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .imePadding()
+                            ) {
+                                if (activeTab.isIncognito) {
+                                    IncognitoTopStatusBar(
+                                        incognitoTabCount = uiState.tabs.count { it.isIncognito },
+                                        onWipeAllIncognito = viewModel::wipeAllIncognitoTabs
+                                    )
+                                } else {
+                                    // Subtle safe status bar spacer so web page content never clips behind camera cutout
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .windowInsetsTopHeight(WindowInsets.statusBars)
+                                            .background(MaterialTheme.colorScheme.surface)
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
+                                        .weight(1f)
                                         .fillMaxWidth()
-                                        .windowInsetsTopHeight(WindowInsets.statusBars)
-                                        .background(MaterialTheme.colorScheme.surface)
-                                )
+                                ) {
+                                    WebPageContainer(
+                                        activeTab = activeTab,
+                                        viewModel = viewModel,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (uiState.isFindInPageVisible) {
+                                        FindInPageBar(
+                                            query = uiState.findQuery,
+                                            activeMatchIndex = uiState.findActiveMatchIndex,
+                                            totalMatches = uiState.findTotalMatches,
+                                            onQueryChange = viewModel::updateFindQuery,
+                                            onFindPrevious = { viewModel.findNextMatch(forward = false) },
+                                            onFindNext = { viewModel.findNextMatch(forward = true) },
+                                            onClose = viewModel::closeFindInPage,
+                                            modifier = Modifier.align(Alignment.TopCenter)
+                                        )
+                                    }
+                                }
                             }
-                            WebPageContainer(
-                                activeTab = activeTab,
-                                viewModel = viewModel,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            )
                         }
-                    }
 
                     // Bottom Ergonomic Floating Omni-bar + Navigation Dock
                     if (uiState.activeSheet == BrowserSheet.NONE && !isImeVisible) {
@@ -280,7 +300,9 @@ class MainActivity : ComponentActivity() {
                             OmniboxSheet(
                                 query = uiState.omniboxQuery,
                                 historySuggestions = uiState.omniboxSuggestions,
+                                recentHistory = history,
                                 bookmarks = bookmarks,
+                                speedDials = speedDials,
                                 isIncognito = activeTab.isIncognito,
                                 onQueryChange = viewModel::updateOmniboxQuery,
                                 onSubmit = viewModel::navigateTo,
@@ -293,6 +315,7 @@ class MainActivity : ComponentActivity() {
                                 activeTab = activeTab,
                                 isBookmarked = isBookmarked,
                                 isAdBlockEnabled = uiState.isAdBlockEnabled,
+                                isDarkWebEnabled = uiState.isDarkWebEnabled,
                                 isScrollToolbarEnabled = uiState.isScrollToolbarEnabled,
                                 totalAdsBlocked = uiState.totalAdsBlocked,
                                 onDismiss = viewModel::closeSheet,
@@ -306,6 +329,8 @@ class MainActivity : ComponentActivity() {
                                 onCopyUrl = viewModel::copyCurrentUrl,
                                 onToggleDesktopMode = viewModel::toggleDesktopMode,
                                 onOpenReaderMode = viewModel::openReaderMode,
+                                onOpenFindInPage = viewModel::openFindInPage,
+                                onToggleDarkWeb = viewModel::toggleDarkWeb,
                                 onToggleIncognito = viewModel::toggleIncognitoOneTap,
                                 onToggleAdBlock = viewModel::toggleAdBlock,
                                 onToggleScrollToolbar = viewModel::toggleScrollToolbar,
@@ -400,12 +425,13 @@ class MainActivity : ComponentActivity() {
                         onTapContinue = viewModel::dismissIncognitoSplash
                     )
 
-                    // Privacy cover shown when switching apps while in Incognito
-                    IncognitoPrivacyLockOverlay(
-                        visible = uiState.isIncognitoPrivacyLocked,
-                        onUnlock = viewModel::unlockIncognitoPrivacy,
-                        onWipeAndExit = viewModel::wipeAllIncognitoTabs
-                    )
+                        // Privacy cover shown when switching apps while in Incognito
+                        IncognitoPrivacyLockOverlay(
+                            visible = uiState.isIncognitoPrivacyLocked,
+                            onUnlock = viewModel::unlockIncognitoPrivacy,
+                            onWipeAndExit = viewModel::wipeAllIncognitoTabs
+                        )
+                    }
                 }
             }
         }

@@ -44,8 +44,24 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Debug APK & Generate Update Manifest
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "Building Velo APK versionCode=$VERSION_CODE versionName=$VERSION_NAME"
+          ./gradlew assembleDebug -PveloVersionCode="$VERSION_CODE" -PveloVersionName="$VERSION_NAME"
+          cat <<EOF > version.json
+          {
+            "versionCode": $VERSION_CODE,
+            "versionName": "$VERSION_NAME",
+            "changelog": [
+              "Cập nhật giao diện tối giản tương thích đa kích thước màn hình",
+              "Bổ sung Tìm chữ trong trang, Nền tối Web và Gợi ý tìm kiếm nhanh",
+              "Cải thiện kiểm tra và tải xuống bản cập nhật trực tiếp trong ứng dụng"
+            ],
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
+          }
+          EOF
 
       - name: Upload APK to Latest Release
         uses: softprops/action-gh-release@v3
@@ -53,8 +69,11 @@ jobs:
           tag_name: latest
           name: Velo Browser Latest
           body: |
-            Bản dựng APK tự động từ nhánh `main` của Velo Browser.
-          files: app/build/outputs/apk/debug/app-debug.apk
+            Bản dựng APK tự động từ nhánh `main` của Velo Browser (v1.0.${{ github.run_number }}).
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            version.json
+          fail_on_unmatched_files: true
           prerelease: false
           make_latest: true
         env:

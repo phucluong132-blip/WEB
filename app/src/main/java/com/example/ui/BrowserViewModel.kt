@@ -59,8 +59,13 @@ data class BrowserUiState(
     val tabFilter: TabFilter = TabFilter.NORMAL,
     val isToolbarHidden: Boolean = false,
     val isAdBlockEnabled: Boolean = true,
+    val isDarkWebEnabled: Boolean = false,
     val isScrollToolbarEnabled: Boolean = true,
     val totalAdsBlocked: Long = 0L,
+    val isFindInPageVisible: Boolean = false,
+    val findQuery: String = "",
+    val findActiveMatchIndex: Int = 0,
+    val findTotalMatches: Int = 0,
     val omniboxQuery: String = "",
     val omniboxSuggestions: List<HistoryEntity> = emptyList(),
     val readerArticle: ReaderArticle? = null,
@@ -88,9 +93,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val repository = BrowserRepository(BrowserDatabase.getInstance(appContext))
     private val cookieIsolator = IncognitoCookieIsolator(appContext)
 
-    private var activeUpdateDownloadId: Long = -1L
-    private var activeUpdateApkFile: File? = null
-    private var updatePollJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var splashDismissJob: Job? = null
 
     private val initialTab = BrowserTab()
@@ -99,6 +103,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             tabs = listOf(initialTab),
             activeTabId = initialTab.id,
             isAdBlockEnabled = prefs.isAdBlockEnabled,
+            isDarkWebEnabled = prefs.isDarkWebEnabled,
             isScrollToolbarEnabled = prefs.isScrollToolbarEnabled,
             totalAdsBlocked = prefs.totalAdsBlocked,
             readerFontSizeSp = prefs.readerFontSizeSp,
@@ -207,6 +212,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        override fun onFindResults(tabId: String, activeMatchOrdinal: Int, numberOfMatches: Int) {
+            if (tabId != _uiState.value.activeTabId) return
+            _uiState.update {
+                it.copy(
+                    findActiveMatchIndex = if (numberOfMatches > 0) activeMatchOrdinal.coerceAtLeast(0) else 0,
+                    findTotalMatches = numberOfMatches
+                )
+            }
+        }
+
         override fun onDownloadRequested(
             tabId: String,
             isIncognito: Boolean,
@@ -222,6 +237,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val webViewPool = WebViewPoolManager(
         context = appContext,
         isAdBlockEnabledProvider = { _uiState.value.isAdBlockEnabled },
+        isDarkWebEnabledProvider = { _uiState.value.isDarkWebEnabled },
         callbacks = webViewCallbacks
     )
 
@@ -229,24 +245,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         override fun onReceive(context: Context?, intent: Intent?) {
             val sysId = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
             if (sysId == -1L) return
-            if (sysId == activeUpdateDownloadId) {
-                val apkFile = activeUpdateApkFile
-                val snap = AppUpdater.queryDownloadProgress(appContext, sysId)
-                if (snap?.status == DownloadManager.STATUS_SUCCESSFUL && apkFile != null && apkFile.exists()) {
-                    updatePollJob?.cancel()
-                    _uiState.update {
-                        it.copy(
-                            updateDownloadState = UpdateDownloadState.ReadyToInstall(apkFile),
-                            pendingAutoInstallFile = apkFile
-                        )
-                    }
-                }
-            } else {
-                viewModelScope.launch(Dispatchers.IO) {
-                    repository.updateDownloadStatusBySystemId(sysId, "Hoàn tất")
-                }
-                showMessage("Đã tải xuống xong")
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.updateDownloadStatusBySystemId(sysId, "Hoàn tất")
             }
+            showMessage("Đã tải xuống xong")
         }
     }
 
@@ -274,6 +276,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val targetUrl = UrlUtils.resolveInputToUrl(rawInput)
         if (targetUrl.isBlank()) return
         val current = _uiState.value.activeTab
+        webViewPool.clearFindInPage(current.id)
         updateTab(current.id) {
             it.copy(
                 url = targetUrl,
@@ -287,7 +290,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 activeSheet = BrowserSheet.NONE,
                 isToolbarHidden = false,
-                omniboxQuery = ""
+                omniboxQuery = "",
+                isFindInPageVisible = false,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
             )
         }
         val updatedTab = _uiState.value.activeTab
@@ -296,6 +303,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun goHome() {
         val current = _uiState.value.activeTab
+        webViewPool.clearFindInPage(current.id)
         webViewPool.getExisting(current.id)?.stopLoading()
         webViewPool.pauseTab(current.id)
         updateTab(current.id) {
@@ -307,13 +315,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 progress = 0
             )
         }
-        _uiState.update { it.copy(isToolbarHidden = false, activeSheet = BrowserSheet.NONE) }
+        _uiState.update {
+            it.copy(
+                isToolbarHidden = false,
+                activeSheet = BrowserSheet.NONE,
+                isFindInPageVisible = false,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
+            )
+        }
     }
 
     fun goBack(): Boolean {
         val state = _uiState.value
         if (state.activeSheet != BrowserSheet.NONE) {
             closeSheet()
+            return true
+        }
+        if (state.isFindInPageVisible) {
+            closeFindInPage()
             return true
         }
         val tab = state.activeTab
@@ -382,7 +403,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabId = newTab.id,
                 activeSheet = BrowserSheet.NONE,
                 tabFilter = if (isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
-                isToolbarHidden = false
+                isToolbarHidden = false,
+                isFindInPageVisible = false,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
             )
         }
         webViewPool.pauseInactiveExcept(newTab.id)
@@ -395,6 +420,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val target = state.tabs.firstOrNull { it.id == tabId } ?: return
         val wasIncognito = state.activeTab.isIncognito
+        webViewPool.clearFindInPage(state.activeTabId)
         if (target.isIncognito) {
             enterIncognitoWithNormalBackup(state.tabs, showSplash = !wasIncognito)
         } else if (wasIncognito) {
@@ -406,7 +432,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabId = tabId,
                 activeSheet = BrowserSheet.NONE,
                 tabFilter = if (target.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
-                isToolbarHidden = false
+                isToolbarHidden = false,
+                isFindInPageVisible = false,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
             )
         }
         webViewPool.pauseInactiveExcept(tabId)
@@ -658,6 +688,56 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         showMessage(if (next) "Đã bật chặn quảng cáo" else "Đã tắt chặn quảng cáo")
     }
 
+    fun toggleDarkWeb() {
+        val next = !_uiState.value.isDarkWebEnabled
+        prefs.isDarkWebEnabled = next
+        _uiState.update { it.copy(isDarkWebEnabled = next, activeSheet = BrowserSheet.NONE) }
+        webViewPool.applyDarkWebToAll(next)
+        showMessage(if (next) "Đã bật Chế độ nền tối cho trang web" else "Đã tắt Chế độ nền tối cho trang web")
+    }
+
+    fun openFindInPage() {
+        val tab = _uiState.value.activeTab
+        if (tab.isHome || tab.url.isBlank()) {
+            showMessage("Hãy mở một trang web để tìm chữ")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeSheet = BrowserSheet.NONE,
+                isFindInPageVisible = true,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
+            )
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        val tabId = _uiState.value.activeTabId
+        _uiState.update { it.copy(findQuery = query) }
+        webViewPool.findInPage(tabId, query)
+    }
+
+    fun findNextMatch(forward: Boolean) {
+        val state = _uiState.value
+        if (state.findTotalMatches <= 0) return
+        webViewPool.findNext(state.activeTabId, forward)
+    }
+
+    fun closeFindInPage() {
+        val tabId = _uiState.value.activeTabId
+        webViewPool.clearFindInPage(tabId)
+        _uiState.update {
+            it.copy(
+                isFindInPageVisible = false,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
+            )
+        }
+    }
+
     fun toggleScrollToolbar() {
         val next = !_uiState.value.isScrollToolbarEnabled
         prefs.isScrollToolbarEnabled = next
@@ -869,14 +949,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun checkForUpdates(isManual: Boolean) {
-        if (_uiState.value.isCheckingUpdate) return
+        if (_uiState.value.isCheckingUpdate) {
+            if (!isManual) return
+            updateCheckJob?.cancel()
+        }
         _uiState.update {
             it.copy(
                 isCheckingUpdate = true,
                 updateStatusMessage = if (isManual) "Đang kiểm tra phiên bản mới..." else it.updateStatusMessage
             )
         }
-        viewModelScope.launch {
+        updateCheckJob = viewModelScope.launch {
             when (val result = AppUpdater.checkForUpdate(AppUpdater.DEFAULT_VERSION_JSON_URL, BuildConfig.VERSION_CODE)) {
                 is UpdateCheckResult.Available -> {
                     _uiState.update {
@@ -917,25 +1000,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun startUpdateDownload() {
         val metadata = _uiState.value.availableUpdate ?: return
-        val started = runCatching {
-            AppUpdater.startApkDownload(appContext, metadata)
-        }.getOrNull()
-
-        if (started == null) {
-            _uiState.update {
-                it.copy(updateDownloadState = UpdateDownloadState.Failed("Không thể khởi tạo trình tải xuống."))
-            }
-            return
-        }
-
-        val (downloadId, apkFile) = started
-        activeUpdateDownloadId = downloadId
-        activeUpdateApkFile = apkFile
+        if (_uiState.value.updateDownloadState is UpdateDownloadState.Downloading) return
 
         _uiState.update {
             it.copy(
                 updateDownloadState = UpdateDownloadState.Downloading(
-                    downloadId = downloadId,
+                    downloadId = 1L,
                     progressPercent = 0,
                     bytesDownloaded = 0L,
                     totalBytes = -1L
@@ -943,51 +1013,45 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
-        updatePollJob?.cancel()
-        updatePollJob = viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                val snapshot = runCatching {
-                    AppUpdater.queryDownloadProgress(appContext, downloadId)
-                }.getOrNull()
-                if (snapshot != null) {
-                    when (snapshot.status) {
-                        DownloadManager.STATUS_SUCCESSFUL -> {
-                            _uiState.update {
-                                it.copy(
-                                    updateDownloadState = UpdateDownloadState.ReadyToInstall(apkFile),
-                                    pendingAutoInstallFile = apkFile
-                                )
-                            }
-                            break
-                        }
-                        DownloadManager.STATUS_FAILED -> {
-                            _uiState.update {
-                                it.copy(
-                                    updateDownloadState = UpdateDownloadState.Failed("Tải bản cập nhật thất bại. Vui lòng thử lại.")
-                                )
-                            }
-                            break
-                        }
-                        else -> {
-                            val percent = if (snapshot.totalBytes > 0) {
-                                ((snapshot.bytesDownloaded * 100L) / snapshot.totalBytes).toInt().coerceIn(0, 100)
-                            } else {
-                                null
-                            }
-                            _uiState.update {
-                                it.copy(
-                                    updateDownloadState = UpdateDownloadState.Downloading(
-                                        downloadId = downloadId,
-                                        progressPercent = percent,
-                                        bytesDownloaded = snapshot.bytesDownloaded,
-                                        totalBytes = snapshot.totalBytes
-                                    )
-                                )
-                            }
-                        }
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            val result = AppUpdater.downloadApkDirectly(
+                context = appContext,
+                metadata = metadata,
+                onProgress = { downloaded, total ->
+                    val percent = if (total > 0L) {
+                        ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        null
+                    }
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadState = UpdateDownloadState.Downloading(
+                                downloadId = 1L,
+                                progressPercent = percent,
+                                bytesDownloaded = downloaded,
+                                totalBytes = total
+                            )
+                        )
                     }
                 }
-                delay(350L)
+            )
+
+            result.onSuccess { apkFile ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.ReadyToInstall(apkFile),
+                        pendingAutoInstallFile = apkFile
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Failed(
+                            err.message ?: "Tải bản cập nhật thất bại. Vui lòng thử lại."
+                        )
+                    )
+                }
             }
         }
     }
@@ -998,7 +1062,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
-        updatePollJob?.cancel()
+        updateCheckJob?.cancel()
+        updateDownloadJob?.cancel()
         splashDismissJob?.cancel()
         runCatching { appContext.unregisterReceiver(downloadCompleteReceiver) }
         webViewPool.destroyAll(clearIncognito = true)

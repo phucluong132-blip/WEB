@@ -956,7 +956,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 isCheckingUpdate = true,
-                updateStatusMessage = if (isManual) "Đang kiểm tra phiên bản mới..." else it.updateStatusMessage
+                updateStatusMessage = if (isManual) "Đang kiểm tra phiên bản mới..." else it.updateStatusMessage,
+                updateDownloadState = if (isManual && it.updateDownloadState is UpdateDownloadState.Failed) {
+                    UpdateDownloadState.Idle
+                } else {
+                    it.updateDownloadState
+                }
             )
         }
         updateCheckJob = viewModelScope.launch {
@@ -977,7 +982,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             isCheckingUpdate = false,
                             availableUpdate = null,
                             updateStatusMessage = if (isManual) {
-                                "Bạn đang sử dụng phiên bản mới nhất"
+                                "Bạn đang sử dụng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})"
                             } else null
                         )
                     }

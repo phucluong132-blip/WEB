@@ -124,7 +124,13 @@ object AppUpdater {
             return FetchOutcome.NetworkError
         }
 
-        var currentUrl = startUrl
+        var currentUrl = if ((startUrl.contains("raw.githubusercontent.com") || startUrl.contains("cdn.jsdelivr.net")) &&
+            !startUrl.contains('?')
+        ) {
+            "$startUrl?t=${System.currentTimeMillis() / 15000L}"
+        } else {
+            startUrl
+        }
         try {
             var redirects = 0
             while (redirects <= MAX_REDIRECTS) {

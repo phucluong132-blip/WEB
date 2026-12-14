@@ -1,6 +1,10 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
-  "changelog": "Phiên bản đầu tiên của trình duyệt Velo",
+  "versionCode": 104,
+  "versionName": "1.0.4",
+  "changelog": [
+    "Cập nhật giao diện tối giản tương thích đa kích thước màn hình",
+    "Bổ sung Tìm chữ trong trang, Nền tối Web và Gợi ý tìm kiếm nhanh",
+    "Cải thiện kiểm tra và tải xuống bản cập nhật trực tiếp trong ứng dụng"
+  ],
   "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
 }

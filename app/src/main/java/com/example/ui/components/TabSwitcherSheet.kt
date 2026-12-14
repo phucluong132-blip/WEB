@@ -346,7 +346,7 @@ private fun TabGridCard(
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
-                        .size(36.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("close_tab_${tab.id}")
                 ) {
                     Icon(

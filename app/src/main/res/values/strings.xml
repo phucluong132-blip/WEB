@@ -38,7 +38,7 @@
     <string name="check_for_updates">Kiểm tra cập nhật</string>
     <string name="update_available_title">Đã có bản cập nhật mới</string>
     <string name="update_later">Để sau</string>
-    <string name="update_now">Cập nhật ngay</string>
+    <string name="update_now">Tải xuống &amp; Cập nhật</string>
     <string name="install_apk">Cài đặt ngay</string>
     <string name="grant_install_permission">Cấp quyền cài đặt</string>
     <string name="incognito_splash_title">Phiên Ẩn danh đã kích hoạt</string>

@@ -292,14 +292,21 @@ private fun ReaderThemeDot(
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .background(color)
-            .border(
-                width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else borderColor.copy(alpha = 0.35f),
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-    )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else borderColor.copy(alpha = 0.35f),
+                    shape = CircleShape
+                )
+        )
+    }
 }

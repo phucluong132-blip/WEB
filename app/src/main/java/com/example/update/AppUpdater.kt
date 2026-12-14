@@ -61,7 +61,7 @@ object AppUpdater {
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val trimmedUrl = configUrl.trim()
         if (!trimmedUrl.startsWith("http://", true) && !trimmedUrl.startsWith("https://", true)) {
-            return@withContext UpdateCheckResult.Error("Địa chỉ cấu hình cập nhật không hợp lệ")
+            return@withContext UpdateCheckResult.Error("Không thể kiểm tra cập nhật lúc này. Vui lòng thử lại sau.")
         }
 
         var currentUrl = trimmedUrl
@@ -89,11 +89,11 @@ object AppUpdater {
                     ) {
                         val location = connection.getHeaderField("Location")
                         if (location.isNullOrBlank()) {
-                            return@withContext UpdateCheckResult.Error("Liên kết chuyển hướng không hợp lệ")
+                            return@withContext UpdateCheckResult.Error("Không thể kết nối máy chủ cập nhật. Vui lòng thử lại sau.")
                         }
                         val nextUrl = URL(URL(currentUrl), location).toString()
                         if (!nextUrl.startsWith("http://", true) && !nextUrl.startsWith("https://", true)) {
-                            return@withContext UpdateCheckResult.Error("Địa chỉ chuyển hướng không hợp lệ")
+                            return@withContext UpdateCheckResult.Error("Không thể kết nối máy chủ cập nhật. Vui lòng thử lại sau.")
                         }
                         currentUrl = nextUrl
                         redirects++
@@ -101,7 +101,7 @@ object AppUpdater {
                     }
 
                     if (code !in 200..299) {
-                        return@withContext UpdateCheckResult.Error("Không thể kết nối máy chủ (HTTP $code)")
+                        return@withContext UpdateCheckResult.Error("Không thể kết nối máy chủ cập nhật. Vui lòng thử lại sau.")
                     }
 
                     val body = connection.inputStream.bufferedReader().use { it.readText() }

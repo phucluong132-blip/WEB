@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,17 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
-import com.example.update.AppUpdater
 import com.example.update.UpdateDownloadState
 import com.example.update.UpdateMetadata
 import java.io.File
@@ -125,169 +118,22 @@ fun UpdateAvailableDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (metadata.changelog.isNotEmpty()) {
-                    Text(
-                        text = "Có gì mới:",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    metadata.changelog.forEach { entry ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Text(
-                                text = "•",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = entry,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "Cải thiện hiệu năng, tối ưu bộ nhớ và vá lỗi bảo mật cho trình duyệt Velo.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                when (downloadState) {
-                    is UpdateDownloadState.Downloading -> {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        val progressFraction = downloadState.progressPercent?.div(100f)
-                        if (progressFraction != null) {
-                            LinearProgressIndicator(
-                                progress = { progressFraction.coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(50))
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(50))
-                            )
-                        }
-                        val statusText = buildString {
-                            append("Đang tải bản cập nhật")
-                            if (downloadState.progressPercent != null) {
-                                append(" ${downloadState.progressPercent}%")
-                            }
-                            if (downloadState.totalBytes > 0) {
-                                append(" (${formatBytes(downloadState.bytesDownloaded)} / ${formatBytes(downloadState.totalBytes)})")
-                            }
-                        }
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    is UpdateDownloadState.ReadyToInstall -> {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (canInstallPackages) {
-                                        "Đã tải xong! Sẵn sàng cài đặt."
-                                    } else {
-                                        "Đã tải xong! Cần cấp quyền cài đặt ứng dụng từ nguồn này."
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-
-                    is UpdateDownloadState.Failed -> {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = downloadState.message,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-
-                    UpdateDownloadState.Idle -> Unit
-                }
+                UpdateChangelogList(changelog = metadata.changelog)
+                UpdateDownloadStatusContent(
+                    downloadState = downloadState,
+                    canInstallPackages = canInstallPackages
+                )
             }
         },
         confirmButton = {
-            when (downloadState) {
-                is UpdateDownloadState.Idle -> {
-                    Button(
-                        onClick = onStartDownload,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("update_now_button")
-                    ) {
-                        Text(stringResource(R.string.update_now))
-                    }
-                }
-                is UpdateDownloadState.Downloading -> {
-                    Button(
-                        onClick = {},
-                        enabled = false,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Đang tải...")
-                    }
-                }
-                is UpdateDownloadState.ReadyToInstall -> {
-                    Button(
-                        onClick = {
-                            if (canInstallPackages) {
-                                onInstallApk(downloadState.apkFile)
-                            } else {
-                                onRequestInstallPermission()
-                            }
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("install_apk_button")
-                    ) {
-                        Text(
-                            stringResource(
-                                if (canInstallPackages) R.string.install_apk else R.string.grant_install_permission
-                            )
-                        )
-                    }
-                }
-                is UpdateDownloadState.Failed -> {
-                    Button(
-                        onClick = onStartDownload,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Thử lại")
-                    }
-                }
-            }
+            UpdateActionButton(
+                downloadState = downloadState,
+                canInstallPackages = canInstallPackages,
+                onStartDownload = onStartDownload,
+                onInstallApk = onInstallApk,
+                onRequestInstallPermission = onRequestInstallPermission,
+                modifier = Modifier
+            )
         },
         dismissButton = {
             TextButton(
@@ -304,18 +150,19 @@ fun UpdateAvailableDialog(
 
 @Composable
 fun AboutSettingsScreen(
-    configUrl: String,
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
     availableUpdate: UpdateMetadata?,
-    onSaveConfigUrl: (String) -> Unit,
+    downloadState: UpdateDownloadState,
+    canInstallPackages: Boolean,
     onCheckUpdates: () -> Unit,
-    onOpenUpdateDialog: () -> Unit,
+    onStartDownload: () -> Unit,
+    onInstallApk: (File) -> Unit,
+    onRequestInstallPermission: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onDismiss)
-    var draftUrl by remember(configUrl) { mutableStateOf(configUrl) }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -325,8 +172,7 @@ fun AboutSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -371,7 +217,7 @@ fun AboutSettingsScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -407,120 +253,321 @@ fun AboutSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Button(
+                            onClick = onCheckUpdates,
+                            enabled = !isCheckingUpdate,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("manual_check_update_button")
                         ) {
-                            Button(
-                                onClick = {
-                                    onSaveConfigUrl(draftUrl)
-                                    onCheckUpdates()
-                                },
-                                enabled = !isCheckingUpdate,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("manual_check_update_button")
-                            ) {
-                                if (isCheckingUpdate) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Đang kiểm tra...")
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(stringResource(R.string.check_for_updates))
-                                }
-                            }
-
-                            if (availableUpdate != null) {
-                                OutlinedButton(
-                                    onClick = onOpenUpdateDialog,
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Text("v${availableUpdate.versionName}")
-                                }
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Đang kiểm tra...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.check_for_updates))
                             }
                         }
 
-                        if (!updateStatusMessage.isNullOrBlank()) {
+                        if (!updateStatusMessage.isNullOrBlank() && availableUpdate == null) {
+                            val isUpToDate = updateStatusMessage.contains("mới nhất", ignoreCase = true)
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isUpToDate) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = updateStatusMessage,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(12.dp)
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (isUpToDate) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = updateStatusMessage,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inline Update Card shown automatically when a newer version is available
+                AnimatedVisibility(visible = availableUpdate != null) {
+                    if (availableUpdate != null) {
+                        Card(
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("available_update_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.update_available_title),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "v${availableUpdate.versionName} • Mã ${availableUpdate.versionCode}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                UpdateChangelogList(changelog = availableUpdate.changelog)
+
+                                UpdateDownloadStatusContent(
+                                    downloadState = downloadState,
+                                    canInstallPackages = canInstallPackages
+                                )
+
+                                UpdateActionButton(
+                                    downloadState = downloadState,
+                                    canInstallPackages = canInstallPackages,
+                                    onStartDownload = onStartDownload,
+                                    onInstallApk = onInstallApk,
+                                    onRequestInstallPermission = onRequestInstallPermission,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                // Remote Version JSON Endpoint Config Card
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
+@Composable
+private fun UpdateChangelogList(changelog: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (changelog.isNotEmpty()) {
+            Text(
+                text = "Có gì mới:",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            changelog.forEach { entry ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Nguồn kiểm tra phiên bản (version.json)",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Tệp JSON từ xa chứa versionCode, versionName, changelog và apkUrl.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = draftUrl,
-                            onValueChange = { draftUrl = it },
-                            label = { Text("URL tệp version.json") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("update_config_url_field")
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    draftUrl = AppUpdater.DEFAULT_VERSION_JSON_URL
-                                    onSaveConfigUrl(AppUpdater.DEFAULT_VERSION_JSON_URL)
-                                }
-                            ) {
-                                Text("Mặc định")
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = { onSaveConfigUrl(draftUrl) },
-                                enabled = draftUrl.isNotBlank()
-                            ) {
-                                Text(stringResource(R.string.save))
-                            }
-                        }
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = entry,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "Cải thiện hiệu năng, tối ưu bộ nhớ và vá lỗi bảo mật cho trình duyệt Velo.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateDownloadStatusContent(
+    downloadState: UpdateDownloadState,
+    canInstallPackages: Boolean
+) {
+    when (downloadState) {
+        is UpdateDownloadState.Downloading -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val progressFraction = downloadState.progressPercent?.div(100f)
+                if (progressFraction != null) {
+                    LinearProgressIndicator(
+                        progress = { progressFraction.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                }
+                val statusText = buildString {
+                    append("Đang tải bản cập nhật")
+                    if (downloadState.progressPercent != null) {
+                        append(" ${downloadState.progressPercent}%")
+                    }
+                    if (downloadState.totalBytes > 0) {
+                        append(" (${formatBytes(downloadState.bytesDownloaded)} / ${formatBytes(downloadState.totalBytes)})")
                     }
                 }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        is UpdateDownloadState.ReadyToInstall -> {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (canInstallPackages) {
+                            "Đã tải xong! Sẵn sàng cài đặt."
+                        } else {
+                            "Đã tải xong! Cần cấp quyền cài đặt ứng dụng từ nguồn này."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        is UpdateDownloadState.Failed -> {
+            Text(
+                text = downloadState.message,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        UpdateDownloadState.Idle -> Unit
+    }
+}
+
+@Composable
+private fun UpdateActionButton(
+    downloadState: UpdateDownloadState,
+    canInstallPackages: Boolean,
+    onStartDownload: () -> Unit,
+    onInstallApk: (File) -> Unit,
+    onRequestInstallPermission: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when (downloadState) {
+        is UpdateDownloadState.Idle -> {
+            Button(
+                onClick = onStartDownload,
+                modifier = modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("update_now_button")
+            ) {
+                Text(stringResource(R.string.update_now))
+            }
+        }
+        is UpdateDownloadState.Downloading -> {
+            Button(
+                onClick = {},
+                enabled = false,
+                modifier = modifier.minimumInteractiveComponentSize()
+            ) {
+                Text("Đang tải...")
+            }
+        }
+        is UpdateDownloadState.ReadyToInstall -> {
+            Button(
+                onClick = {
+                    if (canInstallPackages) {
+                        onInstallApk(downloadState.apkFile)
+                    } else {
+                        onRequestInstallPermission()
+                    }
+                },
+                modifier = modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("install_apk_button")
+            ) {
+                Text(
+                    stringResource(
+                        if (canInstallPackages) R.string.install_apk else R.string.grant_install_permission
+                    )
+                )
+            }
+        }
+        is UpdateDownloadState.Failed -> {
+            Button(
+                onClick = onStartDownload,
+                modifier = modifier.minimumInteractiveComponentSize()
+            ) {
+                Text("Thử lại")
             }
         }
     }

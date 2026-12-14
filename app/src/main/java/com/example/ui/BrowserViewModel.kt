@@ -68,7 +68,6 @@ data class BrowserUiState(
     val readerFontSizeSp: Int = 18,
     val readerTheme: ReaderThemePreset = ReaderThemePreset.SEPIA,
     val snackbarMessage: String? = null,
-    val updateConfigUrl: String = AppUpdater.DEFAULT_VERSION_JSON_URL,
     val availableUpdate: UpdateMetadata? = null,
     val showUpdateDialog: Boolean = false,
     val isCheckingUpdate: Boolean = false,
@@ -103,8 +102,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             isScrollToolbarEnabled = prefs.isScrollToolbarEnabled,
             totalAdsBlocked = prefs.totalAdsBlocked,
             readerFontSizeSp = prefs.readerFontSizeSp,
-            readerTheme = prefs.readerTheme,
-            updateConfigUrl = prefs.updateConfigUrl
+            readerTheme = prefs.readerTheme
         )
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
@@ -870,15 +868,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun saveUpdateConfigUrl(url: String) {
-        val cleaned = url.trim().ifBlank { AppUpdater.DEFAULT_VERSION_JSON_URL }
-        prefs.updateConfigUrl = cleaned
-        _uiState.update { it.copy(updateConfigUrl = cleaned) }
-    }
-
     fun checkForUpdates(isManual: Boolean) {
         if (_uiState.value.isCheckingUpdate) return
-        val targetUrl = _uiState.value.updateConfigUrl
         _uiState.update {
             it.copy(
                 isCheckingUpdate = true,
@@ -886,14 +877,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         viewModelScope.launch {
-            when (val result = AppUpdater.checkForUpdate(targetUrl, BuildConfig.VERSION_CODE)) {
+            when (val result = AppUpdater.checkForUpdate(AppUpdater.DEFAULT_VERSION_JSON_URL, BuildConfig.VERSION_CODE)) {
                 is UpdateCheckResult.Available -> {
                     _uiState.update {
                         it.copy(
                             isCheckingUpdate = false,
                             availableUpdate = result.metadata,
                             showUpdateDialog = true,
-                            updateStatusMessage = "Đã tìm thấy bản cập nhật v${result.metadata.versionName}"
+                            updateStatusMessage = "Đã tìm thấy phiên bản mới v${result.metadata.versionName}"
                         )
                     }
                 }
@@ -903,7 +894,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             isCheckingUpdate = false,
                             availableUpdate = null,
                             updateStatusMessage = if (isManual) {
-                                "Bạn đang sử dụng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})."
+                                "Bạn đang sử dụng phiên bản mới nhất"
                             } else null
                         )
                     }
@@ -917,12 +908,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
-        }
-    }
-
-    fun openUpdateDialog() {
-        if (_uiState.value.availableUpdate != null) {
-            _uiState.update { it.copy(showUpdateDialog = true) }
         }
     }
 

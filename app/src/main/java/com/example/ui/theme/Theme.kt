@@ -26,6 +26,11 @@ private val DarkColorScheme = darkColorScheme(
     background = VeloDarkBackground,
     surface = VeloDarkSurface,
     surfaceVariant = VeloDarkSurfaceVariant,
+    surfaceContainerLowest = VeloDarkBackground,
+    surfaceContainerLow = VeloDarkSurface,
+    surfaceContainer = VeloDarkSurface,
+    surfaceContainerHigh = VeloDarkSurfaceVariant,
+    surfaceContainerHighest = VeloDarkSurfaceVariant,
     onBackground = VeloDarkOnSurface,
     onSurface = VeloDarkOnSurface,
     onSurfaceVariant = VeloDarkOnSurfaceVariant,
@@ -45,6 +50,11 @@ private val LightColorScheme = lightColorScheme(
     background = VeloLightBackground,
     surface = VeloLightSurface,
     surfaceVariant = VeloLightSurfaceVariant,
+    surfaceContainerLowest = VeloLightSurface,
+    surfaceContainerLow = VeloLightBackground,
+    surfaceContainer = VeloLightSurface,
+    surfaceContainerHigh = VeloLightSurfaceVariant,
+    surfaceContainerHighest = VeloLightSurfaceVariant,
     onBackground = VeloLightOnSurface,
     onSurface = VeloLightOnSurface,
     onSurfaceVariant = VeloLightOnSurfaceVariant,
@@ -64,6 +74,11 @@ private val IncognitoColorScheme = darkColorScheme(
     background = IncognitoBackground,
     surface = IncognitoSurface,
     surfaceVariant = IncognitoSurfaceVariant,
+    surfaceContainerLowest = IncognitoBackground,
+    surfaceContainerLow = IncognitoSurface,
+    surfaceContainer = IncognitoSurface,
+    surfaceContainerHigh = IncognitoSurfaceVariant,
+    surfaceContainerHighest = IncognitoSurfaceVariant,
     onBackground = IncognitoOnSurface,
     onSurface = IncognitoOnSurface,
     onSurfaceVariant = IncognitoOnSurfaceVariant,
@@ -71,9 +86,9 @@ private val IncognitoColorScheme = darkColorScheme(
 )
 
 val VeloShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
     extraLarge = RoundedCornerShape(32.dp)
 )
 
@@ -88,7 +103,25 @@ fun VeloBrowserTheme(
         isIncognito -> IncognitoColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (darkTheme) {
+                val dyn = dynamicDarkColorScheme(context)
+                DarkColorScheme.copy(
+                    primary = dyn.primary,
+                    onPrimary = dyn.onPrimary,
+                    primaryContainer = dyn.primaryContainer,
+                    onPrimaryContainer = dyn.onPrimaryContainer,
+                    tertiary = dyn.tertiary
+                )
+            } else {
+                val dyn = dynamicLightColorScheme(context)
+                LightColorScheme.copy(
+                    primary = dyn.primary,
+                    onPrimary = dyn.onPrimary,
+                    primaryContainer = dyn.primaryContainer,
+                    onPrimaryContainer = dyn.onPrimaryContainer,
+                    tertiary = dyn.tertiary
+                )
+            }
         }
         darkTheme -> DarkColorScheme
         else -> LightColorScheme

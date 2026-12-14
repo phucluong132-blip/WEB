@@ -83,31 +83,36 @@ fun IncognitoTopStatusBar(
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = IncognitoAlertAccent.copy(alpha = 0.18f),
+            Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(50))
                     .clickable(onClick = onWipeAllIncognito)
-                    .testTag("incognito_top_wipe_button")
+                    .testTag("incognito_top_wipe_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = IncognitoAlertAccent.copy(alpha = 0.18f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = stringResource(R.string.incognito_wipe_all_button),
-                        tint = IncognitoAlertAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Xóa ($incognitoTabCount)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = IncognitoAlertAccent
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = stringResource(R.string.incognito_wipe_all_button),
+                            tint = IncognitoAlertAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Xóa ($incognitoTabCount)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IncognitoAlertAccent
+                        )
+                    }
                 }
             }
         }

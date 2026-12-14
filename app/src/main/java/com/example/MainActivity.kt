@@ -200,7 +200,6 @@ class MainActivity : ComponentActivity() {
                             isAdBlockEnabled = uiState.isAdBlockEnabled,
                             totalAdsBlocked = uiState.totalAdsBlocked,
                             speedDials = speedDials,
-                            onSearchClick = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
                             onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
                             onSaveSpeedDial = viewModel::saveSpeedDial,
                             onDeleteSpeedDial = viewModel::deleteSpeedDial,
@@ -236,7 +235,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Bottom Ergonomic URL Bar + Navigation Bar (with Scroll-to-Hide; auto-yields when IME or fullscreen sheet is active)
+                    // Bottom Ergonomic Floating Omni-bar + Navigation Dock
                     if (uiState.activeSheet == BrowserSheet.NONE && !isImeVisible) {
                         BottomBrowserBar(
                             activeTab = activeTab,
@@ -247,8 +246,6 @@ class MainActivity : ComponentActivity() {
                             onForwardClick = { viewModel.goForward() },
                             onHomeClick = { viewModel.goHome() },
                             onReloadOrStopClick = { viewModel.reloadOrStop() },
-                            onReaderModeClick = { viewModel.openReaderMode() },
-                            onIncognitoToggleClick = { viewModel.toggleIncognitoOneTap() },
                             onWipeAllIncognitoClick = { viewModel.wipeAllIncognitoTabs() },
                             onTabSwitcherClick = { viewModel.openSheet(BrowserSheet.TAB_SWITCHER) },
                             onMenuClick = { viewModel.openSheet(BrowserSheet.MENU) },
@@ -362,13 +359,18 @@ class MainActivity : ComponentActivity() {
 
                         BrowserSheet.ABOUT_SETTINGS -> {
                             AboutSettingsScreen(
-                                configUrl = uiState.updateConfigUrl,
                                 isCheckingUpdate = uiState.isCheckingUpdate,
                                 updateStatusMessage = uiState.updateStatusMessage,
                                 availableUpdate = uiState.availableUpdate,
-                                onSaveConfigUrl = viewModel::saveUpdateConfigUrl,
+                                downloadState = uiState.updateDownloadState,
+                                canInstallPackages = canInstallPackages,
                                 onCheckUpdates = { viewModel.checkForUpdates(isManual = true) },
-                                onOpenUpdateDialog = viewModel::openUpdateDialog,
+                                onStartDownload = viewModel::startUpdateDownload,
+                                onInstallApk = { apkFile -> launchApkInstaller(apkFile) },
+                                onRequestInstallPermission = {
+                                    val ready = uiState.updateDownloadState as? UpdateDownloadState.ReadyToInstall
+                                    requestInstallPermissionOrLaunch(ready?.apkFile)
+                                },
                                 onDismiss = viewModel::closeSheet
                             )
                         }

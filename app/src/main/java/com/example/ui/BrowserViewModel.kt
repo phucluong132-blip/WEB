@@ -63,6 +63,7 @@ data class BrowserUiState(
     val isToolbarHidden: Boolean = false,
     val isAdBlockEnabled: Boolean = true,
     val isDarkWebEnabled: Boolean = false,
+    val isDataSaverEnabled: Boolean = false,
     val isScrollToolbarEnabled: Boolean = true,
     val totalAdsBlocked: Long = 0L,
     val isFindInPageVisible: Boolean = false,
@@ -112,6 +113,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             activeTabId = initialTab.id,
             isAdBlockEnabled = prefs.isAdBlockEnabled,
             isDarkWebEnabled = prefs.isDarkWebEnabled,
+            isDataSaverEnabled = prefs.isDataSaverEnabled,
             isScrollToolbarEnabled = prefs.isScrollToolbarEnabled,
             totalAdsBlocked = prefs.totalAdsBlocked,
             readerFontSizeSp = prefs.readerFontSizeSp,
@@ -245,12 +247,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         ) {
             startDownload(url, userAgent, contentDisposition, mimeType, isIncognito)
         }
+
+        override fun onOpenUrlInNewTab(url: String, isIncognito: Boolean) {
+            openNewTab(isIncognito = isIncognito, initialUrl = url)
+        }
+
+        override fun onCacheCleared() {
+            showMessage("Đã dọn bộ nhớ đệm (tối đa 50MB)")
+        }
+
+        override fun onExternalAppFailed() {
+            showMessage("Không tìm thấy ứng dụng phù hợp trên thiết bị")
+        }
     }
 
     val webViewPool = WebViewPoolManager(
         context = appContext,
         isAdBlockEnabledProvider = { _uiState.value.isAdBlockEnabled },
         isDarkWebEnabledProvider = { _uiState.value.isDarkWebEnabled },
+        isDataSaverEnabledProvider = { _uiState.value.isDataSaverEnabled },
         pageZoomPercentProvider = { _uiState.value.pageZoomPercent },
         callbacks = webViewCallbacks
     )
@@ -268,6 +283,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         cookieIsolator.restoreIfInterruptedInIncognito()
+        webViewPool.enforceCacheLimitIfNeeded(force = true)
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureDefaultSpeedDials()
         }
@@ -394,6 +410,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } else {
             webView.reload()
         }
+    }
+
+    fun clearCacheAndReloadActiveTab() {
+        val tab = _uiState.value.activeTab
+        if (tab.isHome) {
+            webViewPool.clearAllCache()
+        } else {
+            webViewPool.clearCacheAndReload(tab.id)
+        }
+    }
+
+    fun clearAllWebViewCache() {
+        webViewPool.clearAllCache()
     }
 
     fun openNewTab(isIncognito: Boolean = false, initialUrl: String? = null) {
@@ -699,7 +728,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val next = !_uiState.value.isAdBlockEnabled
         prefs.isAdBlockEnabled = next
         _uiState.update { it.copy(isAdBlockEnabled = next) }
-        showMessage(if (next) "Đã bật chặn quảng cáo" else "Đã tắt chặn quảng cáo")
+        webViewPool.applyAdBlockToAll(next)
+        showMessage(if (next) "Đã bật chặn quảng cáo & pop-up" else "Đã tắt chặn quảng cáo")
+    }
+
+    fun toggleDataSaver() {
+        val next = !_uiState.value.isDataSaverEnabled
+        prefs.isDataSaverEnabled = next
+        _uiState.update { it.copy(isDataSaverEnabled = next) }
+        webViewPool.applyDataSaverToAll(next)
+        showMessage(
+            if (next) {
+                "Đã bật Tiết kiệm dữ liệu (chặn tải ảnh)"
+            } else {
+                "Đã tắt Tiết kiệm dữ liệu (hiển thị ảnh)"
+            }
+        )
     }
 
     fun toggleDarkWeb() {

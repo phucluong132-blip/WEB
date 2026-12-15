@@ -32,9 +32,11 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Brightness4
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.FindInPage
@@ -100,6 +102,7 @@ fun BrowserMenuSheet(
     systemStatus: SystemStatusSnapshot,
     isBookmarked: Boolean,
     isAdBlockEnabled: Boolean,
+    isDataSaverEnabled: Boolean = false,
     isDarkWebEnabled: Boolean,
     isScrollToolbarEnabled: Boolean,
     totalAdsBlocked: Long,
@@ -120,6 +123,8 @@ fun BrowserMenuSheet(
     onToggleIncognito: () -> Unit,
     onWipeAllIncognito: () -> Unit,
     onToggleAdBlock: () -> Unit,
+    onToggleDataSaver: () -> Unit = {},
+    onClearCache: () -> Unit = {},
     onToggleScrollToolbar: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -187,6 +192,25 @@ fun BrowserMenuSheet(
                 onDismiss()
                 onToggleIncognito()
             }
+        ),
+        QuickSettingTileModel(
+            icon = Icons.Rounded.DataSaverOn,
+            title = "Tiết kiệm 4G",
+            subtitle = if (isDataSaverEnabled) "Chặn tải ảnh" else "Ảnh đầy đủ",
+            isActive = isDataSaverEnabled,
+            testTag = "menu_data_saver_toggle",
+            onClick = onToggleDataSaver
+        ),
+        QuickSettingTileModel(
+            icon = Icons.Rounded.CleaningServices,
+            title = "Dọn đệm",
+            subtitle = "Giới hạn 50MB",
+            isActive = false,
+            testTag = "menu_clear_cache_action",
+            onClick = {
+                onClearCache()
+                onDismiss()
+            }
         )
     )
 
@@ -204,8 +228,8 @@ fun BrowserMenuSheet(
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 18.dp,
+            tonalElevation = 2.dp,
+            shadowElevation = 4.dp,
             border = BorderStroke(
                 width = 0.75.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)

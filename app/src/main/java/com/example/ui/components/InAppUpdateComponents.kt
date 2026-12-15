@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Refresh
@@ -164,11 +165,13 @@ fun AboutSettingsScreen(
     isNightLightEnabled: Boolean,
     isDarkWebEnabled: Boolean,
     isAdBlockEnabled: Boolean,
+    isDataSaverEnabled: Boolean = false,
     isScrollToolbarEnabled: Boolean,
     onSelectThemeMode: (ChromeOsThemeMode) -> Unit,
     onToggleNightLight: () -> Unit,
     onToggleDarkWeb: () -> Unit,
     onToggleAdBlock: () -> Unit,
+    onToggleDataSaver: () -> Unit = {},
     onToggleScrollToolbar: () -> Unit,
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
@@ -291,10 +294,17 @@ fun AboutSettingsScreen(
                         )
                         SettingsToggleRow(
                             icon = Icons.Rounded.Shield,
-                            title = "Chặn quảng cáo & trình theo dõi",
-                            subtitle = "Giảm tải trang và bảo vệ quyền riêng tư",
+                            title = "Chặn quảng cáo & pop-up",
+                            subtitle = "Giảm tải trang, chặn chuyển hướng và theo dõi",
                             checked = isAdBlockEnabled,
                             onCheckedChange = { onToggleAdBlock() }
+                        )
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.DataSaverOn,
+                            title = "Tiết kiệm dữ liệu (Chặn tải ảnh)",
+                            subtitle = "Chặn tải ảnh tự động khi dùng mạng 4G yếu",
+                            checked = isDataSaverEnabled,
+                            onCheckedChange = { onToggleDataSaver() }
                         )
                         SettingsToggleRow(
                             icon = Icons.Rounded.SwapVert,

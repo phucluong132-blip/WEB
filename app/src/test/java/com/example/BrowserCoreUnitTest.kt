@@ -162,4 +162,56 @@ class BrowserCoreUnitTest {
         assertNull(com.example.browser.LauncherCalculator.evaluate("2026"))
         assertNull(com.example.browser.LauncherCalculator.evaluate("10 / 0"))
     }
+
+    @Test
+    fun adBlocker_detectsPopupsAndDownloadableUrlsSafely() {
+        assertTrue(AdBlocker.isPopupOrAdRedirect("https://popads.net/go/123", "example.com", isRedirect = true))
+        assertTrue(AdBlocker.isPopupOrAdRedirect("https://promo.example.org/popunder?id=9", "news.vn", isRedirect = true))
+        assertFalse(AdBlocker.isPopupOrAdRedirect("https://challenges.cloudflare.com/turnstile/v0/api.js", "news.vn", isRedirect = true))
+        assertFalse(AdBlocker.isPopupOrAdRedirect("https://news.vn/article/123", "news.vn", isRedirect = false))
+
+        assertTrue(AdBlocker.isDownloadableFileUrl("https://github.com/app/releases/download/v1.0/velo.apk"))
+        assertTrue(AdBlocker.isDownloadableFileUrl("https://example.com/archive/docs.zip?token=abc"))
+        assertTrue(AdBlocker.isDownloadableFileUrl("https://example.com/guide.pdf#page=2"))
+        assertEquals(
+            "application/vnd.android.package-archive",
+            AdBlocker.guessDownloadMimeType("https://example.com/velo.apk")
+        )
+        assertFalse(AdBlocker.isDownloadableFileUrl("https://example.com/news/article.html"))
+        assertFalse(AdBlocker.isDownloadableFileUrl("https://example.com/"))
+    }
+
+    @Test
+    fun webViewCachePruner_enforcesMaxLimitAndDeletesOldestFirst() {
+        val tempRoot = kotlin.io.path.createTempDirectory("velo_cache_test").toFile()
+        try {
+            val cacheSub = java.io.File(tempRoot, "HTTP Cache").apply { mkdirs() }
+            val oldFile = java.io.File(cacheSub, "old.bin").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(1_000L)
+            }
+            val newFile = java.io.File(cacheSub, "new.bin").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(5_000L)
+            }
+            val deleted = WebViewPoolManager.pruneDirectoriesToMaxBytes(listOf(cacheSub), maxBytes = 800L)
+            assertTrue(deleted >= 600L)
+            assertFalse(oldFile.exists())
+            assertTrue(newFile.exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun externalIntentParser_sanitizesIntentUriAndExtractsFallback() {
+        val parsed = WebViewPoolManager.parseSafeExternalIntent(
+            "intent://scan/#Intent;scheme=zxing;package=com.google.zxing.client.android;S.browser_fallback_url=https%3A%2F%2Fexample.com%2Ffallback;end"
+        )
+        assertNotNull(parsed.intent)
+        assertNull(parsed.intent?.component)
+        assertNull(parsed.intent?.selector)
+        assertEquals("com.google.zxing.client.android", parsed.packageName)
+        assertEquals("https://example.com/fallback", parsed.browserFallbackUrl)
+    }
 }

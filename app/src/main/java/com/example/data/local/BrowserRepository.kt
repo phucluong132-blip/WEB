@@ -63,6 +63,10 @@ class BrowserPreferences(context: Context) {
         get() = prefs.getInt(KEY_PAGE_ZOOM, 100).coerceIn(75, 150)
         set(value) = prefs.edit().putInt(KEY_PAGE_ZOOM, value.coerceIn(75, 150)).apply()
 
+    var isDataSaverEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DATA_SAVER, false)
+        set(value) = prefs.edit().putBoolean(KEY_DATA_SAVER, value).apply()
+
     private companion object {
         const val KEY_AD_BLOCK = "ad_block_enabled"
         const val KEY_SCROLL_TOOLBAR = "scroll_toolbar_enabled"
@@ -74,6 +78,7 @@ class BrowserPreferences(context: Context) {
         const val KEY_NIGHT_LIGHT = "chromeos_night_light"
         const val KEY_NIGHT_LIGHT_INTENSITY = "chromeos_night_light_intensity"
         const val KEY_PAGE_ZOOM = "chromeos_page_zoom"
+        const val KEY_DATA_SAVER = "data_saver_enabled"
     }
 }
 

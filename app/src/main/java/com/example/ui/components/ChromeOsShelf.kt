@@ -109,12 +109,12 @@ fun ChromeOsShelf(
             ) {
                 Surface(
                     shape = RoundedCornerShape(30.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    tonalElevation = 6.dp,
-                    shadowElevation = 12.dp,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    tonalElevation = 1.dp,
+                    shadowElevation = 2.dp,
                     border = BorderStroke(
                         width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -354,9 +354,9 @@ fun ChromeOsShelf(
         ) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 1.dp,
+                shadowElevation = 2.dp,
                 border = BorderStroke(
                     width = 0.75.dp,
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)

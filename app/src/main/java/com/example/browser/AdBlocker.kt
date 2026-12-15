@@ -70,6 +70,14 @@ object AdBlocker {
         "adtima.vn",
         "polyad.net",
         "novanet.vn",
+        "onclickads.net",
+        "popmyads.com",
+        "exoclick.com",
+        "juicyads.com",
+        "trafficjunky.net",
+        "hilltopads.net",
+        "admaven.com",
+        "clickadu.com",
         // Trackers & Telemetry
         "google-analytics.com",
         "ssl.google-analytics.com",
@@ -117,6 +125,39 @@ object AdBlocker {
         "doubleclick.net"
     )
 
+    private val redirectAdPathKeywords = arrayOf(
+        "/popunder",
+        "/popupad",
+        "/adclick",
+        "/adserver/",
+        "/afu.php",
+        "/redirectad"
+    )
+
+    private val downloadableExtensions: Map<String, String> = mapOf(
+        ".apk" to "application/vnd.android.package-archive",
+        ".zip" to "application/zip",
+        ".rar" to "application/vnd.rar",
+        ".7z" to "application/x-7z-compressed",
+        ".tar" to "application/x-tar",
+        ".gz" to "application/gzip",
+        ".pdf" to "application/pdf",
+        ".doc" to "application/msword",
+        ".docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xls" to "application/vnd.ms-excel",
+        ".xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".ppt" to "application/vnd.ms-powerpoint",
+        ".pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".csv" to "text/csv",
+        ".epub" to "application/epub+zip",
+        ".mp3" to "audio/mpeg",
+        ".m4a" to "audio/mp4",
+        ".wav" to "audio/wav",
+        ".mp4" to "video/mp4",
+        ".mkv" to "video/x-matroska",
+        ".mov" to "video/quicktime"
+    )
+
     private val captchaAllowHosts = arrayOf(
         "recaptcha.net",
         "gstatic.com",
@@ -147,19 +188,77 @@ object AdBlocker {
         }
 
         // Never block Captcha, Turnstile, or security verification resources
+        if (isCaptchaAllowed(host, url)) return false
+
+        if (isBlockedHost(host)) return true
+
+        val lowerUrl = url.lowercase()
+        for (keyword in blockedPathKeywords) {
+            if (lowerUrl.contains(keyword)) return true
+        }
+        return false
+    }
+
+    /**
+     * Checks whether a main-frame navigation or pop-up redirect points to a known ad/popunder destination.
+     */
+    fun isPopupOrAdRedirect(url: String, currentHost: String?, isRedirect: Boolean): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
+        if (currentHost != null && host == currentHost.lowercase().removePrefix("www.")) {
+            return false
+        }
+        if (isCaptchaAllowed(host, url)) return false
+        if (isBlockedHost(host)) return true
+
+        val lowerPath = uri.path.orEmpty().lowercase()
+        for (keyword in redirectAdPathKeywords) {
+            if (lowerPath.contains(keyword)) return true
+        }
+        if (isRedirect) {
+            val lowerUrl = url.lowercase()
+            for (keyword in blockedPathKeywords) {
+                if (lowerUrl.contains(keyword)) return true
+            }
+        }
+        return false
+    }
+
+    fun isDownloadableFileUrl(url: String): Boolean {
+        return guessDownloadMimeType(url) != null
+    }
+
+    fun guessDownloadMimeType(url: String): String? {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val path = uri.path?.lowercase()?.trim() ?: return null
+        if (path.isBlank() || path.endsWith("/")) return null
+        for ((ext, mime) in downloadableExtensions) {
+            if (path.endsWith(ext)) return mime
+        }
+        return null
+    }
+
+    private fun isCaptchaAllowed(host: String, url: String): Boolean {
         for (allowHost in captchaAllowHosts) {
             if (host == allowHost || host.endsWith(".$allowHost")) {
-                return false
+                return true
             }
         }
         val lowerUrl = url.lowercase()
         for (allowKeyword in captchaAllowPathKeywords) {
             if (lowerUrl.contains(allowKeyword)) {
-                return false
+                return true
             }
         }
+        return false
+    }
 
-        // Check exact host and parent domain suffixes
+    private fun isBlockedHost(host: String): Boolean {
         var current: String? = host
         while (current != null && current.contains('.')) {
             if (blockedHosts.contains(current)) return true
@@ -169,10 +268,6 @@ object AdBlocker {
             } else {
                 null
             }
-        }
-
-        for (keyword in blockedPathKeywords) {
-            if (lowerUrl.contains(keyword)) return true
         }
         return false
     }

@@ -1,10 +1,11 @@
 {
-  "versionCode": 108,
-  "versionName": "1.0.8",
+  "versionCode": 109,
+  "versionName": "1.0.9",
   "changelog": [
-    "Giao diện Velo OS phong cách ChromeOS với Shelf, khay hệ thống và Bảng cài đặt nhanh",
-    "Logo ứng dụng mới nổi bật, hỗ trợ Ánh sáng ban đêm, Thu phóng trang và Máy tính nhanh",
-    "Cố định chữ ký số APK thống nhất giữa GitHub Actions và Google AI Studio"
+    "Chặn quảng cáo, pop-up tự mở và chuyển hướng nhẹ hơn",
+    "Chế độ Tiết kiệm 4G chặn tải ảnh & tự giới hạn cache tối đa 50MB",
+    "Tải thông minh .apk/.zip/.pdf và xử lý an toàn link intent://, market://",
+    "Tối ưu dung lượng APK, giảm hiệu ứng nặng và giữ cố định chữ ký số"
   ],
   "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
 }

@@ -6,8 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +63,7 @@ import com.example.browser.BrowserTab
 import com.example.browser.UrlUtils
 import com.example.ui.theme.LocalVeloResponsive
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChromeOsWindowBar(
     tabs: List<BrowserTab>,
@@ -76,6 +79,7 @@ fun ChromeOsWindowBar(
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onReloadOrStopClick: () -> Unit,
+    onClearCacheAndReloadClick: () -> Unit = {},
     onOmniboxClick: () -> Unit,
     onToggleBookmark: () -> Unit,
     onMenuClick: () -> Unit,
@@ -92,7 +96,7 @@ fun ChromeOsWindowBar(
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -288,10 +292,19 @@ fun ChromeOsWindowBar(
                         }
                     }
 
-                    IconButton(
-                        onClick = onReloadOrStopClick,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = onReloadOrStopClick,
+                                onLongClick = {
+                                    if (!activeTab.isLoading) {
+                                        onClearCacheAndReloadClick()
+                                    }
+                                }
+                            )
                             .testTag("url_reload_button")
                     ) {
                         Icon(

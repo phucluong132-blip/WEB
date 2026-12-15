@@ -9,6 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -21,6 +24,7 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.io.File
 import java.util.LinkedHashMap
 
 interface WebViewEventCallbacks {
@@ -40,21 +44,29 @@ interface WebViewEventCallbacks {
         contentDisposition: String,
         mimeType: String
     )
+    fun onOpenUrlInNewTab(url: String, isIncognito: Boolean) {}
+    fun onCacheCleared() {}
+    fun onExternalAppFailed() {}
 }
 
 /**
- * RAM-aware WebView pool that keeps only a small LRU set of active WebViews in memory
- * and saves/destroys older background WebViews to minimize memory footprint on low-RAM devices.
+ * RAM-aware WebView pool that keeps only a small LRU set of active WebViews in memory,
+ * enforces a 50MB disk cache ceiling, prevents WebView memory leaks, and safely handles
+ * downloads, popups, and external app links (`intent://`, `market://`).
  */
 class WebViewPoolManager(
-    private val context: Context,
+    context: Context,
     private val isAdBlockEnabledProvider: () -> Boolean,
     private val isDarkWebEnabledProvider: () -> Boolean,
+    private val isDataSaverEnabledProvider: () -> Boolean = { false },
     private val pageZoomPercentProvider: () -> Int = { 100 },
     private val callbacks: WebViewEventCallbacks
 ) {
+    private val appContext: Context = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private val maxPooledViews: Int = run {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (am?.isLowRamDevice == true) 2 else 4
     }
 
@@ -62,6 +74,9 @@ class WebViewPoolManager(
     private val activeDesktopFlags = HashMap<String, Boolean>()
     private val currentHosts = HashMap<String, String?>()
     private val incognitoTabIds = HashSet<String>()
+
+    @Volatile
+    private var lastCacheCheckMs: Long = 0L
 
     private val pool = object : LinkedHashMap<String, WebView>(maxPooledViews + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebView>): Boolean {
@@ -91,6 +106,8 @@ class WebViewPoolManager(
         if (existing != null) {
             applyDesktopModeIfNeeded(existing, tab.id, tab.isDesktopMode)
             updateCacheMode(existing, tab.isIncognito)
+            applyDataSaverSettings(existing.settings, isDataSaverEnabledProvider())
+            existing.settings.javaScriptCanOpenWindowsAutomatically = !isAdBlockEnabledProvider()
             existing.settings.textZoom = pageZoomPercentProvider().coerceIn(75, 150)
             return existing
         }
@@ -157,12 +174,14 @@ class WebViewPoolManager(
     }
 
     fun destroyAll(clearIncognito: Boolean) {
+        mainHandler.removeCallbacksAndMessages(null)
         savedStates.clear()
         activeDesktopFlags.clear()
         currentHosts.clear()
         incognitoTabIds.clear()
-        pool.values.forEach { detachAndDestroy(it, clearCache = clearIncognito) }
+        val views = pool.values.toList()
         pool.clear()
+        views.forEach { detachAndDestroy(it, clearCache = clearIncognito) }
         if (clearIncognito) {
             clearIncognitoFootprint()
         }
@@ -197,11 +216,60 @@ class WebViewPoolManager(
         }
     }
 
+    fun applyDataSaverToAll(enabled: Boolean) {
+        pool.values.forEach { webView ->
+            applyDataSaverSettings(webView.settings, enabled)
+        }
+    }
+
+    fun applyAdBlockToAll(enabled: Boolean) {
+        pool.values.forEach { webView ->
+            webView.settings.javaScriptCanOpenWindowsAutomatically = !enabled
+        }
+    }
+
     fun applyPageZoomToAll(zoomPercent: Int) {
         val clamped = zoomPercent.coerceIn(75, 150)
         pool.values.forEach { webView ->
             webView.settings.textZoom = clamped
         }
+    }
+
+    /**
+     * Clears WebView RAM & disk cache and reloads the active tab.
+     */
+    fun clearCacheAndReload(tabId: String) {
+        val webView = pool[tabId]
+        webView?.clearCache(true)
+        clearDiskCacheFilesAsync(appContext)
+        webView?.reload()
+        callbacks.onCacheCleared()
+    }
+
+    /**
+     * Clears WebView cache across all pooled views and cache directories without reloading.
+     */
+    fun clearAllCache() {
+        pool.values.forEach { it.clearCache(true) }
+        clearDiskCacheFilesAsync(appContext)
+        callbacks.onCacheCleared()
+    }
+
+    /**
+     * Automatically keeps WebView HTTP/Code cache under 50MB, throttled to avoid excess disk I/O.
+     */
+    fun enforceCacheLimitIfNeeded(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastCacheCheckMs < CACHE_CHECK_INTERVAL_MS) return
+        lastCacheCheckMs = now
+        Thread {
+            pruneDirectoriesToMaxBytes(webViewCacheDirs(appContext), MAX_WEBVIEW_CACHE_BYTES)
+        }.start()
+    }
+
+    private fun applyDataSaverSettings(settings: WebSettings, enabled: Boolean) {
+        settings.loadsImagesAutomatically = !enabled
+        settings.blockNetworkImage = enabled
     }
 
     private fun applyDarkWeb(webView: WebView, enabled: Boolean) {
@@ -223,6 +291,7 @@ class WebViewPoolManager(
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
         webView.onPause()
+        webView.setFindListener(null)
         webView.setOnScrollChangeListener(null)
         webView.setDownloadListener(null)
         webView.webChromeClient = null
@@ -238,7 +307,7 @@ class WebViewPoolManager(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(tab: BrowserTab): WebView {
-        val webView = WebView(context).apply {
+        val webView = WebView(appContext).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -251,12 +320,13 @@ class WebViewPoolManager(
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
-        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(true)
+        settings.javaScriptCanOpenWindowsAutomatically = !isAdBlockEnabledProvider()
         settings.domStorageEnabled = true
         settings.setGeolocationEnabled(false)
         @Suppress("DEPRECATION")
         settings.saveFormData = false
-        settings.loadsImagesAutomatically = true
+        applyDataSaverSettings(settings, isDataSaverEnabledProvider())
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.useWideViewPort = true
@@ -316,6 +386,83 @@ class WebViewPoolManager(
                     callbacks.onTitleReceived(tab.id, title)
                 }
             }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                // Block automatic/scripted popups when AdBlock is enabled
+                if (!isUserGesture && isAdBlockEnabledProvider()) {
+                    callbacks.onAdBlocked(tab.id)
+                    return false
+                }
+
+                val hitExtra = view?.hitTestResult?.extra?.trim()
+                if (!hitExtra.isNullOrBlank()) {
+                    val handled = handlePopupTargetUrl(
+                        tab = tab,
+                        targetUrl = hitExtra,
+                        parentView = view
+                    )
+                    if (handled) return false
+                }
+
+                if (!isUserGesture || resultMsg == null) {
+                    return false
+                }
+
+                // Safely resolve user-tapped target="_blank" / JS window.open URL via disposable WebView
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val tempWebView = WebView(appContext)
+                val cleanupRunnable = Runnable {
+                    runCatching {
+                        tempWebView.stopLoading()
+                        tempWebView.webViewClient = WebViewClient()
+                        tempWebView.destroy()
+                    }
+                }
+                mainHandler.postDelayed(cleanupRunnable, 4000L)
+
+                tempWebView.webViewClient = object : WebViewClient() {
+                    private var dispatched = false
+
+                    private fun dispatchAndDispose(urlString: String?, isRedirect: Boolean): Boolean {
+                        if (dispatched || urlString.isNullOrBlank()) return true
+                        dispatched = true
+                        mainHandler.removeCallbacks(cleanupRunnable)
+                        handleResolvedWindowUrl(
+                            tab = tab,
+                            targetUrl = urlString,
+                            isRedirect = isRedirect,
+                            parentView = view
+                        )
+                        mainHandler.post {
+                            runCatching {
+                                tempWebView.stopLoading()
+                                tempWebView.webViewClient = WebViewClient()
+                                tempWebView.destroy()
+                            }
+                        }
+                        return true
+                    }
+
+                    override fun shouldOverrideUrlLoading(
+                        v: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        return dispatchAndDispose(request?.url?.toString(), request?.isRedirect == true)
+                    }
+
+                    override fun onPageStarted(v: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        dispatchAndDispose(url, false)
+                    }
+                }
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
+            }
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -324,23 +471,39 @@ class WebViewPoolManager(
                 request: WebResourceRequest?
             ): Boolean {
                 val targetUri = request?.url ?: return false
+                val urlString = targetUri.toString()
                 val scheme = targetUri.scheme?.lowercase() ?: return false
+
                 if (scheme == "http" || scheme == "https") {
+                    if (isAdBlockEnabledProvider() &&
+                        AdBlocker.isPopupOrAdRedirect(urlString, currentHosts[tab.id], request.isRedirect)
+                    ) {
+                        callbacks.onAdBlocked(tab.id)
+                        return true
+                    }
+                    if (request.isForMainFrame && AdBlocker.isDownloadableFileUrl(urlString)) {
+                        val mime = AdBlocker.guessDownloadMimeType(urlString) ?: "application/octet-stream"
+                        callbacks.onDownloadRequested(
+                            tabId = tab.id,
+                            isIncognito = tab.isIncognito,
+                            url = urlString,
+                            userAgent = view?.settings?.userAgentString.orEmpty(),
+                            contentDisposition = "",
+                            mimeType = mime
+                        )
+                        return true
+                    }
                     if (request.isForMainFrame) {
                         currentHosts[tab.id] = targetUri.host
                     }
                     return false
                 }
+
                 if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") {
                     return false
                 }
-                // Handle tel:, mailto:, etc. safely via external Intent
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                }
+
+                handleExternalUri(targetUri, view)
                 return true
             }
 
@@ -377,6 +540,7 @@ class WebViewPoolManager(
                 if (view != null && isDarkWebEnabledProvider()) {
                     applyDarkWeb(view, true)
                 }
+                enforceCacheLimitIfNeeded(force = false)
                 callbacks.onPageFinished(
                     tabId = tab.id,
                     url = safeUrl,
@@ -414,8 +578,143 @@ class WebViewPoolManager(
         return webView
     }
 
+    private fun handlePopupTargetUrl(
+        tab: BrowserTab,
+        targetUrl: String,
+        parentView: WebView?
+    ): Boolean {
+        val uri = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme == "http" || scheme == "https") {
+            if (isAdBlockEnabledProvider() &&
+                AdBlocker.isPopupOrAdRedirect(targetUrl, currentHosts[tab.id], isRedirect = false)
+            ) {
+                callbacks.onAdBlocked(tab.id)
+                return true
+            }
+            if (AdBlocker.isDownloadableFileUrl(targetUrl)) {
+                val mime = AdBlocker.guessDownloadMimeType(targetUrl) ?: "application/octet-stream"
+                callbacks.onDownloadRequested(
+                    tabId = tab.id,
+                    isIncognito = tab.isIncognito,
+                    url = targetUrl,
+                    userAgent = parentView?.settings?.userAgentString.orEmpty(),
+                    contentDisposition = "",
+                    mimeType = mime
+                )
+                return true
+            }
+            callbacks.onOpenUrlInNewTab(targetUrl, tab.isIncognito)
+            return true
+        }
+        if (scheme != "about" && scheme != "javascript" && scheme != "data" && scheme != "blob") {
+            handleExternalUri(uri, parentView)
+            return true
+        }
+        return false
+    }
+
+    private fun handleResolvedWindowUrl(
+        tab: BrowserTab,
+        targetUrl: String,
+        isRedirect: Boolean,
+        parentView: WebView?
+    ) {
+        val uri = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return
+        val scheme = uri.scheme?.lowercase() ?: return
+        if (scheme == "http" || scheme == "https") {
+            if (isAdBlockEnabledProvider() &&
+                AdBlocker.isPopupOrAdRedirect(targetUrl, currentHosts[tab.id], isRedirect = isRedirect)
+            ) {
+                callbacks.onAdBlocked(tab.id)
+                return
+            }
+            if (AdBlocker.isDownloadableFileUrl(targetUrl)) {
+                val mime = AdBlocker.guessDownloadMimeType(targetUrl) ?: "application/octet-stream"
+                callbacks.onDownloadRequested(
+                    tabId = tab.id,
+                    isIncognito = tab.isIncognito,
+                    url = targetUrl,
+                    userAgent = parentView?.settings?.userAgentString.orEmpty(),
+                    contentDisposition = "",
+                    mimeType = mime
+                )
+                return
+            }
+            callbacks.onOpenUrlInNewTab(targetUrl, tab.isIncognito)
+            return
+        }
+        if (scheme != "about" && scheme != "javascript" && scheme != "data" && scheme != "blob") {
+            handleExternalUri(uri, parentView)
+        }
+    }
+
+    private fun handleExternalUri(targetUri: Uri, webView: WebView?) {
+        val rawUrl = targetUri.toString()
+        val scheme = targetUri.scheme?.lowercase().orEmpty()
+        if (scheme == "intent") {
+            val outcome = parseSafeExternalIntent(rawUrl)
+            val primaryIntent = outcome.intent
+            if (primaryIntent != null) {
+                val started = runCatching {
+                    if (primaryIntent.resolveActivity(appContext.packageManager) != null) {
+                        appContext.startActivity(primaryIntent)
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (started) return
+            }
+
+            val fallbackUrl = outcome.browserFallbackUrl
+            if (!fallbackUrl.isNullOrBlank()) {
+                webView?.post { webView.loadUrl(fallbackUrl) }
+                return
+            }
+
+            val targetPackage = outcome.packageName
+            if (!targetPackage.isNullOrBlank()) {
+                val marketIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("market://details?id=$targetPackage")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val marketStarted = runCatching {
+                    if (marketIntent.resolveActivity(appContext.packageManager) != null) {
+                        appContext.startActivity(marketIntent)
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (marketStarted) return
+            }
+
+            callbacks.onExternalAppFailed()
+            return
+        }
+
+        val viewIntent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = runCatching {
+            if (viewIntent.resolveActivity(appContext.packageManager) != null) {
+                appContext.startActivity(viewIntent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (!launched) {
+            callbacks.onExternalAppFailed()
+        }
+    }
+
     private val cleanMobileUserAgent: String by lazy {
-        buildCleanMobileUserAgent(context)
+        buildCleanMobileUserAgent(appContext)
     }
 
     private fun applyDesktopModeIfNeeded(webView: WebView, tabId: String, desktop: Boolean) {
@@ -441,7 +740,16 @@ class WebViewPoolManager(
         }
     }
 
+    data class ParsedExternalIntent(
+        val intent: Intent?,
+        val browserFallbackUrl: String?,
+        val packageName: String?
+    )
+
     companion object {
+        const val MAX_WEBVIEW_CACHE_BYTES: Long = 50L * 1024L * 1024L
+        private const val CACHE_CHECK_INTERVAL_MS: Long = 3L * 60L * 1000L
+
         private const val DARK_WEB_ENABLE_JS = """
             (function() {
                 try {
@@ -490,6 +798,71 @@ class WebViewPoolManager(
         private fun buildCleanMobileUserAgent(context: Context): String {
             val defaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
             return stripWebViewMarker(defaultUa)
+        }
+
+        fun parseSafeExternalIntent(rawIntentUrl: String): ParsedExternalIntent {
+            val parsed = runCatching {
+                Intent.parseUri(rawIntentUrl, Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }.getOrNull()
+
+            val fallback = parsed?.getStringExtra("browser_fallback_url")?.takeIf {
+                it.startsWith("http://", true) || it.startsWith("https://", true)
+            }
+            val pkg = parsed?.`package`?.takeIf { it.isNotBlank() }
+            return ParsedExternalIntent(
+                intent = parsed,
+                browserFallbackUrl = fallback,
+                packageName = pkg
+            )
+        }
+
+        private fun webViewCacheDirs(context: Context): List<File> {
+            val cacheRoot = context.cacheDir
+            val webViewDefault = File(cacheRoot, "WebView/Default")
+            return listOf(
+                File(webViewDefault, "HTTP Cache"),
+                File(webViewDefault, "Code Cache"),
+                File(webViewDefault, "Cache"),
+                File(cacheRoot, "http_cache")
+            )
+        }
+
+        private fun clearDiskCacheFilesAsync(context: Context) {
+            Thread {
+                pruneDirectoriesToMaxBytes(webViewCacheDirs(context), maxBytes = 0L)
+            }.start()
+        }
+
+        fun pruneDirectoriesToMaxBytes(dirs: List<File>, maxBytes: Long): Long {
+            val files = ArrayList<File>()
+            var totalBytes = 0L
+            for (dir in dirs) {
+                if (!dir.exists() || !dir.isDirectory) continue
+                dir.walkTopDown().forEach { file ->
+                    if (file.isFile) {
+                        totalBytes += file.length()
+                        files.add(file)
+                    }
+                }
+            }
+            if (totalBytes <= maxBytes) return 0L
+
+            val targetBytes = if (maxBytes <= 0L) 0L else (maxBytes * 85L) / 100L
+            files.sortBy { it.lastModified() }
+            var deletedBytes = 0L
+            for (file in files) {
+                if (totalBytes - deletedBytes <= targetBytes) break
+                val size = file.length()
+                if (file.delete()) {
+                    deletedBytes += size
+                }
+            }
+            return deletedBytes
         }
 
         fun enqueueSystemDownload(

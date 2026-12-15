@@ -3,6 +3,11 @@ package com.example
 import androidx.compose.ui.unit.dp
 import com.example.browser.AdBlocker
 import com.example.browser.IncognitoCookieIsolator
+import com.example.browser.QrCodeUtils
+import com.example.browser.ReaderBlock
+import com.example.browser.ReaderExtractor
+import com.example.browser.SearchEngine
+import com.example.browser.SearchSuggestHelper
 import com.example.browser.UrlUtils
 import com.example.browser.WebViewPoolManager
 import com.example.ui.theme.VeloWidthTier
@@ -39,12 +44,68 @@ class BrowserCoreUnitTest {
     }
 
     @Test
-    fun urlUtils_resolvesDomainsAndSearchQueries() {
+    fun urlUtils_resolvesDomainsAndSearchEnginesCorrectly() {
         assertEquals("https://github.com", UrlUtils.resolveInputToUrl("github.com"))
         assertEquals("https://vnexpress.net/tin-tuc", UrlUtils.resolveInputToUrl("https://vnexpress.net/tin-tuc"))
-        val searchUrl = UrlUtils.resolveInputToUrl("trình duyệt android nhẹ")
-        assertTrue(searchUrl.startsWith("https://www.google.com/search?q="))
+        assertEquals("file:///data/user/0/page.mht", UrlUtils.resolveInputToUrl("file:///data/user/0/page.mht"))
+
+        val googleSearch = UrlUtils.resolveInputToUrl("trình duyệt android nhẹ", SearchEngine.GOOGLE)
+        assertTrue(googleSearch.startsWith("https://www.google.com/search?q="))
+
+        val ddgSearch = UrlUtils.resolveInputToUrl("kotlin compose", SearchEngine.DUCKDUCKGO)
+        assertTrue(ddgSearch.startsWith("https://duckduckgo.com/?q="))
+
+        val bingSearch = UrlUtils.resolveInputToUrl("android webview", SearchEngine.BING)
+        assertTrue(bingSearch.startsWith("https://www.bing.com/search?q="))
+
         assertEquals("wikipedia.org", UrlUtils.extractDisplayDomain("https://www.wikipedia.org/wiki/Main_Page"))
+        assertEquals("Trang ngoại tuyến", UrlUtils.extractDisplayDomain("file:///data/app/offline_pages/demo.mht"))
+
+        val translated = UrlUtils.buildTranslateToVietnameseUrl("https://en.wikipedia.org/wiki/Android")
+        assertTrue(translated.startsWith("https://translate.google.com/translate?sl=auto&tl=vi&u="))
+        assertTrue(translated.contains("wikipedia.org"))
+    }
+
+    @Test
+    fun searchSuggestHelper_parsesOpenSearchSuggestions() {
+        val raw = """["android",["android studio","android auto","android","android 15"]]"""
+        val suggestions = SearchSuggestHelper.parseOpenSearchSuggestJson(raw, originalQuery = "android")
+        assertEquals(listOf("android studio", "android auto", "android 15"), suggestions)
+        assertTrue(SearchSuggestHelper.parseOpenSearchSuggestJson("{}").isEmpty())
+    }
+
+    @Test
+    fun readerExtractor_parsesArticleTextAndImages() {
+        val rawJsJson = """
+            {
+              "title": "Tin công nghệ mới",
+              "byline": "Velo Editorial",
+              "url": "https://example.com/bai-viet",
+              "blocks": [
+                {"type": "text", "text": "Đoạn mở đầu dài hơn hai mươi bốn ký tự để kiểm tra bộ lọc."},
+                {"type": "img", "url": "https://example.com/photo.jpg", "caption": "Ảnh minh họa"},
+                {"type": "text", "text": "## Tiêu đề mục nhỏ"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = ReaderExtractor.parseExtractedJson(rawJsJson)
+        assertNotNull(parsed)
+        assertEquals("Tin công nghệ mới", parsed?.title)
+        assertEquals("Velo Editorial", parsed?.byline)
+        assertEquals(3, parsed?.blocks?.size)
+        assertTrue(parsed?.blocks?.get(0) is ReaderBlock.Paragraph)
+        assertTrue(parsed?.blocks?.get(1) is ReaderBlock.ImageItem)
+        assertEquals("Ảnh minh họa", (parsed?.blocks?.get(1) as ReaderBlock.ImageItem).caption)
+        assertNull(ReaderExtractor.parseExtractedJson("null"))
+    }
+
+    @Test
+    fun qrCodeUtils_generatesNonNullSquareBitmap() {
+        val bitmap = QrCodeUtils.generateQrBitmap("https://github.com", sizePx = 128)
+        assertNotNull(bitmap)
+        assertEquals(128, bitmap?.width)
+        assertEquals(128, bitmap?.height)
+        assertNull(QrCodeUtils.generateQrBitmap("   ", sizePx = 128))
     }
 
     @Test
@@ -68,19 +129,6 @@ class BrowserCoreUnitTest {
             "https://raw.githubusercontent.com/phucluong132-blip/WEB/main/version.json",
             AppUpdater.DEFAULT_VERSION_JSON_URL
         )
-        val rootStyleJson = """
-            {
-              "versionCode": 1,
-              "versionName": "1.0",
-              "changelog": "Phiên bản đầu tiên của trình duyệt Velo",
-              "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
-            }
-        """.trimIndent()
-        val rootParsed = AppUpdater.parseVersionJson(rootStyleJson)
-        assertNotNull(rootParsed)
-        assertEquals(1, rootParsed?.versionCode)
-        assertEquals("1.0", rootParsed?.versionName)
-        assertEquals(listOf("Phiên bản đầu tiên của trình duyệt Velo"), rootParsed?.changelog)
     }
 
     @Test

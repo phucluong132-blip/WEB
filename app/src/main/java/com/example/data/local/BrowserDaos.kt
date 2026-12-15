@@ -78,9 +78,34 @@ interface DownloadDao {
     @Query("UPDATE downloads SET status = :status WHERE systemDownloadId = :systemDownloadId")
     suspend fun updateStatusBySystemId(systemDownloadId: Long, status: String)
 
+    @Query(
+        "UPDATE downloads SET status = :status, fileSizeBytes = :fileSizeBytes, localPath = :localPath WHERE systemDownloadId = :systemDownloadId"
+    )
+    suspend fun updateCompletionBySystemId(
+        systemDownloadId: Long,
+        status: String,
+        fileSizeBytes: Long,
+        localPath: String
+    )
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM downloads")
+    suspend fun clearAll()
+}
+
+@Dao
+interface OfflinePageDao {
+    @Query("SELECT * FROM offline_pages ORDER BY savedAt DESC LIMIT 100")
+    fun observeAll(): Flow<List<OfflinePageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: OfflinePageEntity): Long
+
+    @Query("DELETE FROM offline_pages WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM offline_pages")
     suspend fun clearAll()
 }

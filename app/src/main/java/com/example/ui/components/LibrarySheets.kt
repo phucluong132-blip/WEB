@@ -27,11 +27,13 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,45 +60,109 @@ import com.example.R
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.DownloadEntity
 import com.example.data.local.HistoryEntity
+import com.example.data.local.OfflinePageEntity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private fun formatByteSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024f)
+        else -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+    }
+}
+
 @Composable
 fun BookmarksScreen(
     bookmarks: List<BookmarkEntity>,
+    offlinePages: List<OfflinePageEntity>,
     onOpenUrl: (String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
+    onOpenOfflinePage: (OfflinePageEntity) -> Unit,
+    onDeleteOfflinePage: (OfflinePageEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
     var search by remember { mutableStateOf("") }
-    val filtered = remember(search, bookmarks) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Bookmarks, 1 = Offline Pages
+
+    val filteredBookmarks = remember(search, bookmarks) {
         if (search.isBlank()) bookmarks
         else bookmarks.filter {
             it.title.contains(search, true) || it.url.contains(search, true)
         }
     }
+    val filteredOffline = remember(search, offlinePages) {
+        if (search.isBlank()) offlinePages
+        else offlinePages.filter {
+            it.title.contains(search, true) || it.url.contains(search, true)
+        }
+    }
+    val formatter = remember { SimpleDateFormat("HH:mm • dd/MM", Locale.getDefault()) }
 
     LibraryScaffold(
         title = stringResource(R.string.bookmarks_title),
         onBack = onDismiss,
         searchQuery = search,
         onSearchChange = { search = it },
-        emptyIcon = Icons.Rounded.Bookmark,
-        emptyTitle = "Chưa có dấu trang nào",
-        emptyTip = "Nhấn biểu tượng dấu trang trong menu khi đang duyệt web để lưu lại.",
-        isEmpty = filtered.isEmpty()
+        headerChips = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    label = { Text("Dấu trang (${bookmarks.size})") },
+                    modifier = Modifier.testTag("bookmarks_tab_chip")
+                )
+                FilterChip(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    label = { Text("Trang ngoại tuyến (${offlinePages.size})") },
+                    modifier = Modifier.testTag("offline_pages_tab_chip")
+                )
+            }
+        },
+        emptyIcon = if (selectedTab == 0) Icons.Rounded.Bookmark else Icons.Rounded.DownloadForOffline,
+        emptyTitle = if (selectedTab == 0) "Chưa có dấu trang nào" else "Chưa có trang đọc ngoại tuyến",
+        emptyTip = if (selectedTab == 0) {
+            "Nhấn biểu tượng dấu trang trong menu khi đang duyệt web để lưu lại."
+        } else {
+            "Chọn \"Lưu offline\" trong menu ⋮ khi mở một trang web để đọc khi không có mạng."
+        },
+        isEmpty = if (selectedTab == 0) filteredBookmarks.isEmpty() else filteredOffline.isEmpty()
     ) {
-        items(filtered, key = { it.id }) { item ->
-            LibraryItemCard(
-                icon = Icons.Rounded.Bookmark,
-                title = item.title,
-                subtitle = item.url,
-                trailingText = null,
-                onClick = { onOpenUrl(item.url) },
-                onDelete = { onDeleteBookmark(item.id) }
-            )
+        if (selectedTab == 0) {
+            items(filteredBookmarks, key = { "bm_${it.id}" }) { item ->
+                LibraryItemCard(
+                    icon = Icons.Rounded.Bookmark,
+                    title = item.title,
+                    subtitle = item.url,
+                    trailingText = null,
+                    onClick = { onOpenUrl(item.url) },
+                    onDelete = { onDeleteBookmark(item.id) }
+                )
+            }
+        } else {
+            items(filteredOffline, key = { "off_${it.id}" }) { page ->
+                val sizeLabel = formatByteSize(page.fileSizeBytes)
+                val dateLabel = formatter.format(Date(page.savedAt))
+                LibraryItemCard(
+                    icon = Icons.Rounded.DownloadForOffline,
+                    title = page.title,
+                    subtitle = page.url,
+                    trailingText = if (sizeLabel.isNotBlank()) "$sizeLabel • $dateLabel" else dateLabel,
+                    actionIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    onClick = { onOpenOfflinePage(page) },
+                    onDelete = { onDeleteOfflinePage(page) }
+                )
+            }
         }
     }
 }
@@ -164,17 +231,28 @@ fun HistoryScreen(
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadEntity>,
+    offlinePages: List<OfflinePageEntity>,
     onOpenDownload: (DownloadEntity) -> Unit,
-    onDeleteDownload: (Long) -> Unit,
+    onDeleteDownload: (DownloadEntity) -> Unit,
+    onOpenOfflinePage: (OfflinePageEntity) -> Unit,
+    onDeleteOfflinePage: (OfflinePageEntity) -> Unit,
     onClearAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
     var search by remember { mutableStateOf("") }
-    val filtered = remember(search, downloads) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Offline Pages
+
+    val filteredDownloads = remember(search, downloads) {
         if (search.isBlank()) downloads
         else downloads.filter {
             it.fileName.contains(search, true) || it.url.contains(search, true)
+        }
+    }
+    val filteredOffline = remember(search, offlinePages) {
+        if (search.isBlank()) offlinePages
+        else offlinePages.filter {
+            it.title.contains(search, true) || it.url.contains(search, true)
         }
     }
     val formatter = remember { SimpleDateFormat("HH:mm • dd/MM", Locale.getDefault()) }
@@ -184,7 +262,29 @@ fun DownloadsScreen(
         onBack = onDismiss,
         searchQuery = search,
         onSearchChange = { search = it },
-        actionButton = if (downloads.isNotEmpty()) {
+        headerChips = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    label = { Text("Tệp đã tải (${downloads.size})") },
+                    modifier = Modifier.testTag("downloads_files_chip")
+                )
+                FilterChip(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    label = { Text("Trang ngoại tuyến (${offlinePages.size})") },
+                    modifier = Modifier.testTag("downloads_offline_chip")
+                )
+            }
+        },
+        actionButton = if (selectedTab == 0 && downloads.isNotEmpty()) {
             {
                 TextButton(onClick = onClearAll) {
                     Text(
@@ -194,21 +294,43 @@ fun DownloadsScreen(
                 }
             }
         } else null,
-        emptyIcon = Icons.Rounded.FolderOpen,
-        emptyTitle = "Chưa có tệp tải xuống",
-        emptyTip = "Các tệp bạn tải về từ trình duyệt sẽ xuất hiện tại đây và trong thư mục Downloads.",
-        isEmpty = filtered.isEmpty()
+        emptyIcon = if (selectedTab == 0) Icons.Rounded.FolderOpen else Icons.Rounded.DownloadForOffline,
+        emptyTitle = if (selectedTab == 0) "Chưa có tệp tải xuống" else "Chưa có trang đọc ngoại tuyến",
+        emptyTip = if (selectedTab == 0) {
+            "Các tệp bạn tải về từ trình duyệt sẽ xuất hiện tại đây và có thể mở trực tiếp."
+        } else {
+            "Chọn \"Lưu offline\" trong menu ⋮ khi đang xem web để đọc lại mọi lúc."
+        },
+        isEmpty = if (selectedTab == 0) filteredDownloads.isEmpty() else filteredOffline.isEmpty()
     ) {
-        items(filtered, key = { it.id }) { item ->
-            LibraryItemCard(
-                icon = Icons.Rounded.FolderOpen,
-                title = item.fileName,
-                subtitle = "${item.status} • ${item.url}",
-                trailingText = formatter.format(Date(item.createdAt)),
-                actionIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                onClick = { onOpenDownload(item) },
-                onDelete = { onDeleteDownload(item.id) }
-            )
+        if (selectedTab == 0) {
+            items(filteredDownloads, key = { "dl_${it.id}" }) { item ->
+                val sizeLabel = formatByteSize(item.fileSizeBytes)
+                val statusAndSize = if (sizeLabel.isNotBlank()) "${item.status} • $sizeLabel" else item.status
+                LibraryItemCard(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = item.fileName,
+                    subtitle = "$statusAndSize • ${item.url}",
+                    trailingText = formatter.format(Date(item.createdAt)),
+                    actionIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    onClick = { onOpenDownload(item) },
+                    onDelete = { onDeleteDownload(item) }
+                )
+            }
+        } else {
+            items(filteredOffline, key = { "off_${it.id}" }) { page ->
+                val sizeLabel = formatByteSize(page.fileSizeBytes)
+                val dateLabel = formatter.format(Date(page.savedAt))
+                LibraryItemCard(
+                    icon = Icons.Rounded.DownloadForOffline,
+                    title = page.title,
+                    subtitle = page.url,
+                    trailingText = if (sizeLabel.isNotBlank()) "$sizeLabel • $dateLabel" else dateLabel,
+                    actionIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    onClick = { onOpenOfflinePage(page) },
+                    onDelete = { onDeleteOfflinePage(page) }
+                )
+            }
         }
     }
 }
@@ -223,6 +345,7 @@ private fun LibraryScaffold(
     emptyTitle: String,
     emptyTip: String,
     isEmpty: Boolean,
+    headerChips: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
@@ -261,6 +384,8 @@ private fun LibraryScaffold(
                 )
                 actionButton?.invoke()
             }
+
+            headerChips?.invoke()
 
             OutlinedTextField(
                 value = searchQuery,

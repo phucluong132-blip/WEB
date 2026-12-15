@@ -6,14 +6,24 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.browser.BrowserSheet
 import com.example.browser.BrowserTab
 import com.example.browser.IncognitoCookieIsolator
+import com.example.browser.ReaderArticle
+import com.example.browser.ReaderThemePreset
+import com.example.browser.SearchEngine
+import com.example.browser.SearchSuggestHelper
 import com.example.browser.TabFilter
 import com.example.browser.UrlUtils
 import com.example.browser.WebViewEventCallbacks
@@ -24,6 +34,7 @@ import com.example.data.local.BrowserPreferences
 import com.example.data.local.BrowserRepository
 import com.example.data.local.DownloadEntity
 import com.example.data.local.HistoryEntity
+import com.example.data.local.OfflinePageEntity
 import com.example.data.local.SpeedDialEntity
 import com.example.ui.theme.ChromeOsThemeMode
 import com.example.update.AppUpdater
@@ -54,6 +65,12 @@ data class BrowserUiState(
     val tabFilter: TabFilter = TabFilter.NORMAL,
     val isAdBlockEnabled: Boolean = true,
     val isDataSaverEnabled: Boolean = false,
+    val isCookieBannerBlockEnabled: Boolean = true,
+    val isForceZoomEnabled: Boolean = true,
+    val textZoomPercent: Int = 100,
+    val searchEngine: SearchEngine = SearchEngine.GOOGLE,
+    val isIncognitoLockEnabled: Boolean = true,
+    val autoClearOnExit: Boolean = false,
     val totalAdsBlocked: Long = 0L,
     val isFindInPageVisible: Boolean = false,
     val findQuery: String = "",
@@ -61,6 +78,14 @@ data class BrowserUiState(
     val findTotalMatches: Int = 0,
     val omniboxQuery: String = "",
     val omniboxSuggestions: List<HistoryEntity> = emptyList(),
+    val searchSuggestions: List<String> = emptyList(),
+    val readerArticle: ReaderArticle? = null,
+    val isReaderLoading: Boolean = false,
+    val readerFontSizeSp: Int = 17,
+    val readerTheme: ReaderThemePreset = ReaderThemePreset.LIGHT,
+    val showShareDialog: Boolean = false,
+    val longPressedLinkUrl: String? = null,
+    val isFullscreenVideo: Boolean = false,
     val snackbarMessage: String? = null,
     val availableUpdate: UpdateMetadata? = null,
     val showUpdateDialog: Boolean = false,
@@ -86,6 +111,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var splashDismissJob: Job? = null
+    private var omniboxSuggestJob: Job? = null
+
+    var onShowFullscreenVideo: ((View, WebChromeClient.CustomViewCallback) -> Unit)? = null
+    var onHideFullscreenVideo: (() -> Unit)? = null
 
     private val initialTab = BrowserTab()
     private val _uiState = MutableStateFlow(
@@ -94,6 +123,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             activeTabId = initialTab.id,
             isAdBlockEnabled = prefs.isAdBlockEnabled,
             isDataSaverEnabled = prefs.isDataSaverEnabled,
+            isCookieBannerBlockEnabled = prefs.isCookieBannerBlockEnabled,
+            isForceZoomEnabled = prefs.isForceZoomEnabled,
+            textZoomPercent = prefs.textZoomPercent,
+            searchEngine = prefs.searchEngine,
+            isIncognitoLockEnabled = prefs.isIncognitoLockEnabled,
+            autoClearOnExit = prefs.autoClearOnExit,
             totalAdsBlocked = prefs.totalAdsBlocked,
             themeMode = prefs.themeMode
         )
@@ -112,11 +147,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val downloads: StateFlow<List<DownloadEntity>> = repository.downloads
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val offlinePages: StateFlow<List<OfflinePageEntity>> = repository.offlinePages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val isCurrentPageBookmarked: StateFlow<Boolean> = _uiState
         .map { state ->
             val tab = state.activeTab
-            if (tab.isHome) "" else tab.url
+            if (tab.isHome || tab.url.startsWith("file://", ignoreCase = true)) "" else tab.url
         }
         .distinctUntilChanged()
         .flatMapLatest { url ->
@@ -233,12 +271,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         override fun onExternalAppFailed() {
             showMessage("Không tìm thấy ứng dụng phù hợp trên thiết bị")
         }
+
+        override fun onShowCustomVideoView(view: View, callback: WebChromeClient.CustomViewCallback) {
+            _uiState.update { it.copy(isFullscreenVideo = true) }
+            onShowFullscreenVideo?.invoke(view, callback)
+        }
+
+        override fun onHideCustomVideoView() {
+            _uiState.update { it.copy(isFullscreenVideo = false) }
+            onHideFullscreenVideo?.invoke()
+        }
+
+        override fun onLinkLongPressed(tabId: String, url: String) {
+            if (tabId == _uiState.value.activeTabId && url.isNotBlank()) {
+                _uiState.update { it.copy(longPressedLinkUrl = url) }
+            }
+        }
     }
 
     val webViewPool: WebViewPoolManager = WebViewPoolManager(
         context = appContext,
         isAdBlockEnabledProvider = { _uiState.value.isAdBlockEnabled },
         isDataSaverEnabledProvider = { _uiState.value.isDataSaverEnabled },
+        isCookieBannerBlockEnabledProvider = { _uiState.value.isCookieBannerBlockEnabled },
+        textZoomPercentProvider = { _uiState.value.textZoomPercent },
+        isForceZoomEnabledProvider = { _uiState.value.isForceZoomEnabled },
         callbacks = webViewCallbacks
     )
 
@@ -247,7 +304,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val sysId = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
             if (sysId == -1L) return
             viewModelScope.launch(Dispatchers.IO) {
-                repository.updateDownloadStatusBySystemId(sysId, "Hoàn tất")
+                val (sizeBytes, localPath) = WebViewPoolManager.queryDownloadMetadata(appContext, sysId)
+                repository.updateDownloadCompletionBySystemId(
+                    systemDownloadId = sysId,
+                    status = "Hoàn tất",
+                    fileSizeBytes = sizeBytes,
+                    localPath = localPath
+                )
             }
             showMessage("Đã tải xuống xong")
         }
@@ -255,7 +318,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         cookieIsolator.restoreIfInterruptedInIncognito()
-        webViewPool.enforceCacheLimitIfNeeded(force = true)
+        if (prefs.autoClearOnExit && prefs.hasPendingExitCleanup) {
+            prefs.hasPendingExitCleanup = false
+            performCleanupWorkSyncOrAsync(clearToast = false)
+        } else {
+            webViewPool.enforceCacheLimitIfNeeded(force = true)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureDefaultSpeedDials()
         }
@@ -274,9 +342,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigateTo(rawInput: String) {
-        val targetUrl = UrlUtils.resolveInputToUrl(rawInput)
+        val engine = _uiState.value.searchEngine
+        val targetUrl = UrlUtils.resolveInputToUrl(rawInput, engine)
         if (targetUrl.isBlank()) return
         val current = _uiState.value.activeTab
+        omniboxSuggestJob?.cancel()
         webViewPool.clearFindInPage(current.id)
         updateTab(current.id) {
             it.copy(
@@ -291,6 +361,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 activeSheet = BrowserSheet.NONE,
                 omniboxQuery = "",
+                omniboxSuggestions = emptyList(),
+                searchSuggestions = emptyList(),
                 isFindInPageVisible = false,
                 findQuery = "",
                 findActiveMatchIndex = 0,
@@ -360,6 +432,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun reloadActiveTab() {
+        val tab = _uiState.value.activeTab
+        if (tab.isHome) return
+        val webView = webViewPool.getExisting(tab.id) ?: return
+        webView.reload()
+    }
+
     fun clearCacheAndReloadActiveTab() {
         val tab = _uiState.value.activeTab
         if (tab.isHome) {
@@ -367,6 +446,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } else {
             webViewPool.clearCacheAndReload(tab.id)
         }
+    }
+
+    fun switchAdjacentTab(previous: Boolean) {
+        val state = _uiState.value
+        if (state.tabs.size <= 1) return
+        val currentIdx = state.tabs.indexOfFirst { it.id == state.activeTabId }
+        if (currentIdx < 0) return
+        val targetIdx = if (previous) currentIdx - 1 else currentIdx + 1
+        if (targetIdx !in state.tabs.indices) return
+        selectTab(state.tabs[targetIdx].id)
+        val targetTab = _uiState.value.activeTab
+        val label = if (targetTab.isHome) targetTab.title else UrlUtils.extractDisplayDomain(targetTab.url)
+        showMessage("Chuyển sang tab: $label")
     }
 
     fun openNewTab(isIncognito: Boolean = false, initialUrl: String? = null) {
@@ -437,17 +529,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         if (remaining.isEmpty()) {
             if (target.isIncognito) {
-                cookieIsolator.wipeActiveWebViewData(clearDiskCache = false)
+                exitIncognitoSession()
             }
             val freshTab = BrowserTab(
-                isIncognito = target.isIncognito,
-                title = if (target.isIncognito) "Tab ẩn danh" else "Trang chủ"
+                isIncognito = false,
+                title = "Trang chủ"
             )
             _uiState.update {
                 it.copy(
                     tabs = listOf(freshTab),
-                    activeTabId = freshTab.id
+                    activeTabId = freshTab.id,
+                    tabFilter = TabFilter.NORMAL
                 )
+            }
+            if (target.isIncognito) {
+                showMessage("Đã đóng & xóa phiên ẩn danh")
             }
         } else {
             val nextActive = if (state.activeTabId == tabId) {
@@ -607,24 +703,44 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeSheet = sheet,
                 omniboxQuery = initialQuery,
                 omniboxSuggestions = emptyList(),
+                searchSuggestions = emptyList(),
                 tabFilter = filter
             )
         }
     }
 
     fun closeSheet() {
-        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE, omniboxSuggestions = emptyList()) }
+        omniboxSuggestJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeSheet = BrowserSheet.NONE,
+                omniboxSuggestions = emptyList(),
+                searchSuggestions = emptyList(),
+                isReaderLoading = false
+            )
+        }
     }
 
     fun updateOmniboxQuery(query: String) {
+        omniboxSuggestJob?.cancel()
         _uiState.update { it.copy(omniboxQuery = query) }
-        if (query.isBlank() || _uiState.value.activeTab.isIncognito) {
-            _uiState.update { it.copy(omniboxSuggestions = emptyList()) }
+        val state = _uiState.value
+        if (query.isBlank() || state.activeTab.isIncognito) {
+            _uiState.update {
+                it.copy(omniboxSuggestions = emptyList(), searchSuggestions = emptyList())
+            }
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val matches = repository.searchHistory(query)
+        omniboxSuggestJob = viewModelScope.launch {
+            val matches = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.searchHistory(query)
+            }
             _uiState.update { it.copy(omniboxSuggestions = matches) }
+            delay(180L)
+            val webSuggestions = SearchSuggestHelper.fetchSuggestions(query, _uiState.value.searchEngine)
+            if (_uiState.value.omniboxQuery == query) {
+                _uiState.update { it.copy(searchSuggestions = webSuggestions) }
+            }
         }
     }
 
@@ -648,6 +764,193 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 "Đã tắt Tiết kiệm 4G (hiển thị ảnh)"
             }
         )
+    }
+
+    fun toggleCookieBannerBlock() {
+        val next = !_uiState.value.isCookieBannerBlockEnabled
+        prefs.isCookieBannerBlockEnabled = next
+        _uiState.update { it.copy(isCookieBannerBlockEnabled = next) }
+        webViewPool.applyCookieBannerBlockToAll(next)
+        showMessage(if (next) "Đã bật ẩn thông báo Cookie" else "Đã tắt ẩn thông báo Cookie")
+    }
+
+    fun toggleForceZoom() {
+        val next = !_uiState.value.isForceZoomEnabled
+        prefs.isForceZoomEnabled = next
+        _uiState.update { it.copy(isForceZoomEnabled = next) }
+        webViewPool.applyForceZoomToAll(next)
+        showMessage(if (next) "Đã bật ép phóng to mọi trang" else "Đã tắt ép phóng to")
+    }
+
+    fun setTextZoomPercent(percent: Int) {
+        val clamped = percent.coerceIn(80, 150)
+        prefs.textZoomPercent = clamped
+        _uiState.update { it.copy(textZoomPercent = clamped) }
+        webViewPool.applyTextZoomToAll(clamped)
+    }
+
+    fun setSearchEngine(engine: SearchEngine) {
+        prefs.searchEngine = engine
+        _uiState.update { it.copy(searchEngine = engine) }
+        showMessage("Đã chọn tìm kiếm mặc định: ${engine.displayName}")
+    }
+
+    fun toggleIncognitoLock() {
+        val next = !_uiState.value.isIncognitoLockEnabled
+        prefs.isIncognitoLockEnabled = next
+        _uiState.update { it.copy(isIncognitoLockEnabled = next) }
+        showMessage(if (next) "Đã bật khóa bảo mật ẩn danh" else "Đã tắt khóa bảo mật ẩn danh")
+    }
+
+    fun toggleAutoClearOnExit() {
+        val next = !_uiState.value.autoClearOnExit
+        prefs.autoClearOnExit = next
+        prefs.hasPendingExitCleanup = next
+        _uiState.update { it.copy(autoClearOnExit = next) }
+        showMessage(
+            if (next) {
+                "Sẽ tự xóa lịch sử & cache khi thoát app"
+            } else {
+                "Đã tắt tự xóa khi thoát app"
+            }
+        )
+    }
+
+    fun toggleDesktopMode() {
+        val active = _uiState.value.activeTab
+        if (active.isHome) return
+        val next = !active.isDesktopMode
+        updateTab(active.id) { it.copy(isDesktopMode = next) }
+        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE) }
+        val updated = _uiState.value.activeTab
+        webViewPool.applyDesktopModeAndReload(updated)
+        showMessage(if (next) "Đã bật chế độ trang cho máy tính" else "Đã chuyển về giao diện di động")
+    }
+
+    fun openReaderMode() {
+        val active = _uiState.value.activeTab
+        if (active.isHome || active.url.isBlank()) {
+            showMessage("Hãy mở một trang web để dùng Chế độ đọc")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeSheet = BrowserSheet.READER,
+                isReaderLoading = true,
+                readerArticle = null
+            )
+        }
+        webViewPool.extractReaderContent(active.id) { article ->
+            _uiState.update {
+                it.copy(
+                    isReaderLoading = false,
+                    readerArticle = article
+                )
+            }
+        }
+    }
+
+    fun adjustReaderFontSize(delta: Int) {
+        _uiState.update {
+            it.copy(readerFontSizeSp = (it.readerFontSizeSp + delta).coerceIn(14, 28))
+        }
+    }
+
+    fun setReaderTheme(preset: ReaderThemePreset) {
+        _uiState.update { it.copy(readerTheme = preset) }
+    }
+
+    fun saveCurrentPageOffline() {
+        val active = _uiState.value.activeTab
+        if (active.isHome || active.url.isBlank()) {
+            showMessage("Hãy mở một trang web để lưu ngoại tuyến")
+            return
+        }
+        if (active.url.startsWith("file://", ignoreCase = true)) {
+            showMessage("Trang này đã được lưu ngoại tuyến")
+            return
+        }
+        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE) }
+        webViewPool.saveCurrentPageArchive(
+            tabId = active.id,
+            title = active.title,
+            onSaved = { path, size ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.saveOfflinePage(
+                        title = active.title,
+                        url = active.url,
+                        filePath = path,
+                        fileSizeBytes = size
+                    )
+                }
+                showMessage("Đã lưu trang đọc ngoại tuyến")
+            },
+            onFailed = {
+                showMessage("Không thể lưu trang ngoại tuyến")
+            }
+        )
+    }
+
+    fun openOfflinePage(page: OfflinePageEntity) {
+        val file = File(page.filePath)
+        if (!file.exists()) {
+            viewModelScope.launch(Dispatchers.IO) { repository.deleteOfflinePage(page.id) }
+            showMessage("Tệp lưu ngoại tuyến không còn tồn tại")
+            return
+        }
+        val fileUri = Uri.fromFile(file).toString()
+        val current = _uiState.value.activeTab
+        updateTab(current.id) {
+            it.copy(
+                url = fileUri,
+                title = page.title,
+                isHome = false,
+                isLoading = true,
+                progress = 15
+            )
+        }
+        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE) }
+        webViewPool.loadUrl(_uiState.value.activeTab, fileUri)
+    }
+
+    fun deleteOfflinePage(page: OfflinePageEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(page.filePath).delete() }
+            repository.deleteOfflinePage(page.id)
+        }
+        showMessage("Đã xóa trang ngoại tuyến")
+    }
+
+    fun translateCurrentPageToVietnamese() {
+        val active = _uiState.value.activeTab
+        if (active.isHome || active.url.isBlank() || active.url.startsWith("file://", ignoreCase = true)) {
+            showMessage("Không thể dịch trang này")
+            return
+        }
+        val translateUrl = UrlUtils.buildTranslateToVietnameseUrl(active.url)
+        navigateTo(translateUrl)
+    }
+
+    fun openShareDialog() {
+        val active = _uiState.value.activeTab
+        if (active.isHome || active.url.isBlank() || active.url.startsWith("file://", ignoreCase = true)) {
+            showMessage("Không có liên kết web để chia sẻ")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeSheet = BrowserSheet.NONE,
+                showShareDialog = true
+            )
+        }
+    }
+
+    fun dismissShareDialog() {
+        _uiState.update { it.copy(showShareDialog = false) }
+    }
+
+    fun dismissLinkContextMenu() {
+        _uiState.update { it.copy(longPressedLinkUrl = null) }
     }
 
     fun setThemeMode(mode: ChromeOsThemeMode) {
@@ -699,7 +1002,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleBookmarkForCurrentPage() {
         val tab = _uiState.value.activeTab
-        if (tab.isHome || tab.url.isBlank()) return
+        if (tab.isHome || tab.url.isBlank() || tab.url.startsWith("file://", ignoreCase = true)) return
         val currentlyBookmarked = isCurrentPageBookmarked.value
         viewModelScope.launch(Dispatchers.IO) {
             repository.toggleBookmark(tab.title, tab.url, currentlyBookmarked)
@@ -721,7 +1024,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveSpeedDial(title: String, rawUrl: String, accentHex: Long, existingId: Long? = null) {
-        val resolvedUrl = UrlUtils.resolveInputToUrl(rawUrl)
+        val resolvedUrl = UrlUtils.resolveInputToUrl(rawUrl, _uiState.value.searchEngine)
         if (title.isBlank() || resolvedUrl.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveSpeedDial(title.trim(), resolvedUrl, accentHex, existingId)
@@ -772,8 +1075,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteDownloadRecord(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { repository.deleteDownload(id) }
+    fun deleteDownloadRecord(download: DownloadEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            if (download.localPath.isNotBlank()) {
+                runCatching { File(download.localPath).delete() }
+            }
+            if (download.systemDownloadId > 0L) {
+                runCatching { dm?.remove(download.systemDownloadId) }
+            }
+            repository.deleteDownload(download.id)
+        }
+        showMessage("Đã xóa tệp ${download.fileName}")
     }
 
     fun clearDownloadRecords() {
@@ -781,8 +1094,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openDownloadedFile(download: DownloadEntity) {
-        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
-        val uri = runCatching { dm.getUriForDownloadedFile(download.systemDownloadId) }.getOrNull()
+        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        var uri = dm?.let { runCatching { it.getUriForDownloadedFile(download.systemDownloadId) }.getOrNull() }
+        if (uri == null && download.localPath.isNotBlank()) {
+            val localFile = File(download.localPath)
+            if (localFile.exists()) {
+                uri = runCatching {
+                    FileProvider.getUriForFile(
+                        appContext,
+                        "${appContext.packageName}.fileprovider",
+                        localFile
+                    )
+                }.getOrNull()
+            }
+        }
         if (uri != null) {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, download.mimeType.ifBlank { "*/*" })
@@ -796,7 +1121,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val fallback = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { appContext.startActivity(fallback) }
+            val opened = runCatching { appContext.startActivity(fallback) }.isSuccess
+            if (!opened) {
+                showMessage("Không thể mở tệp đã tải xuống")
+            }
         }
     }
 
@@ -806,6 +1134,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    fun isActiveWebVideoPlaying(): Boolean {
+        val state = _uiState.value
+        if (state.isFullscreenVideo) return true
+        val active = state.activeTab
+        if (active.isHome || active.isIncognito) return false
+        return webViewPool.isTabPlayingVideo(active.id)
     }
 
     fun onAppPaused() {
@@ -819,6 +1155,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private fun lockIfInIncognitoContext() {
         val state = _uiState.value
+        if (!state.isIncognitoLockEnabled) return
         val inIncognitoContext = state.activeTab.isIncognito ||
             (state.activeSheet == BrowserSheet.TAB_SWITCHER && state.tabFilter == TabFilter.INCOGNITO)
         if (inIncognitoContext && !state.isIncognitoPrivacyLocked) {
@@ -827,12 +1164,40 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppResumed() {
+        prefs.hasPendingExitCleanup = prefs.autoClearOnExit
         val active = _uiState.value.activeTab
         val recreated = webViewPool.resumeActiveTab(active)
         if (recreated) {
             updateTab(active.id) {
                 it.copy(renderGeneration = it.renderGeneration + 1)
             }
+        }
+    }
+
+    fun performExitCleanupIfConfigured() {
+        if (!prefs.autoClearOnExit) return
+        prefs.hasPendingExitCleanup = false
+        performCleanupWorkSyncOrAsync(clearToast = false)
+    }
+
+    private fun performCleanupWorkSyncOrAsync(clearToast: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.clearHistory()
+        }
+        runCatching {
+            CookieManager.getInstance().removeSessionCookies(null)
+            WebStorage.getInstance().deleteAllData()
+        }
+        webViewPool.destroyAll(clearIncognito = true)
+        val cacheDir = appContext.cacheDir
+        Thread {
+            WebViewPoolManager.pruneDirectoriesToMaxBytes(
+                listOf(File(cacheDir, "WebView"), File(cacheDir, "http_cache")),
+                maxBytes = 0L
+            )
+        }.start()
+        if (clearToast) {
+            showMessage("Đã xóa lịch sử & cache")
         }
     }
 
@@ -967,8 +1332,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         updateCheckJob?.cancel()
         updateDownloadJob?.cancel()
         splashDismissJob?.cancel()
+        omniboxSuggestJob?.cancel()
+        onShowFullscreenVideo = null
+        onHideFullscreenVideo = null
         runCatching { appContext.unregisterReceiver(downloadCompleteReceiver) }
-        webViewPool.destroyAll(clearIncognito = true)
+        if (prefs.autoClearOnExit) {
+            prefs.hasPendingExitCleanup = false
+            runCatching {
+                CookieManager.getInstance().removeSessionCookies(null)
+                WebStorage.getInstance().deleteAllData()
+            }
+            webViewPool.destroyAll(clearIncognito = true)
+            WebViewPoolManager.pruneDirectoriesToMaxBytes(
+                listOf(File(appContext.cacheDir, "WebView"), File(appContext.cacheDir, "http_cache")),
+                maxBytes = 0L
+            )
+        } else {
+            webViewPool.destroyAll(clearIncognito = true)
+        }
         if (cookieIsolator.isIncognitoSessionActive) {
             cookieIsolator.exitIncognitoAndRestoreNormal()
         }

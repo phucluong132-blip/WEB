@@ -43,5 +43,20 @@ data class DownloadEntity(
     val url: String,
     val mimeType: String,
     val status: String = "Đang tải",
+    val fileSizeBytes: Long = -1L,
+    val localPath: String = "",
     val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "offline_pages",
+    indices = [Index(value = ["filePath"], unique = true)]
+)
+data class OfflinePageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val url: String,
+    val filePath: String,
+    val fileSizeBytes: Long = 0L,
+    val savedAt: Long = System.currentTimeMillis()
 )

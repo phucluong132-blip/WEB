@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -33,9 +35,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.browser.BrowserTab
 import com.example.browser.UrlUtils
+import com.example.ui.theme.IncognitoPrimaryContainer
 import com.example.ui.theme.LocalVeloResponsive
 
 @Composable
@@ -57,12 +66,16 @@ fun BottomBrowserBar(
     onBackClick: () -> Unit,
     onHomeClick: () -> Unit,
     onOmniboxClick: () -> Unit,
+    onQrScanClick: () -> Unit,
+    onSwipeAdjacentTab: (Boolean) -> Unit,
     onTabsClick: () -> Unit,
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val responsive = LocalVeloResponsive.current
     val canGoBack = !activeTab.isHome
+    val currentSwipeHandler by rememberUpdatedState(onSwipeAdjacentTab)
+    var accumulatedDrag by remember { mutableFloatStateOf(0f) }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -137,21 +150,25 @@ fun BottomBrowserBar(
                     )
                 }
 
-                // 3. Rounded Center Address / Search Pill
-                val displayText = if (activeTab.isHome || activeTab.url.isBlank()) {
-                    "Tìm kiếm hoặc nhập URL"
-                } else {
-                    UrlUtils.extractDisplayDomain(activeTab.url)
+                // 3. Rounded Center Address / Search Pill (supports horizontal swipe to switch tabs + inline QR)
+                val displayText = when {
+                    activeTab.isHome && activeTab.isIncognito -> "Ẩn danh • Tìm hoặc nhập URL"
+                    activeTab.isHome || activeTab.url.isBlank() -> "Tìm kiếm hoặc nhập URL"
+                    else -> UrlUtils.extractDisplayDomain(activeTab.url)
                 }
                 val isHttps = !activeTab.isHome && activeTab.url.startsWith("https://", ignoreCase = true)
 
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                    color = if (activeTab.isIncognito) {
+                        IncognitoPrimaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                    },
                     border = BorderStroke(
-                        width = 0.75.dp,
+                        width = if (activeTab.isIncognito) 1.dp else 0.75.dp,
                         color = if (activeTab.isIncognito) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                         } else {
                             MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
                         }
@@ -160,13 +177,30 @@ fun BottomBrowserBar(
                         .weight(1f)
                         .height(42.dp)
                         .clip(RoundedCornerShape(50))
+                        .pointerInput(activeTab.id) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { accumulatedDrag = 0f },
+                                onDragCancel = { accumulatedDrag = 0f },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    accumulatedDrag += dragAmount
+                                },
+                                onDragEnd = {
+                                    if (accumulatedDrag > 68f) {
+                                        currentSwipeHandler(true)
+                                    } else if (accumulatedDrag < -68f) {
+                                        currentSwipeHandler(false)
+                                    }
+                                    accumulatedDrag = 0f
+                                }
+                            )
+                        }
                         .clickable(onClick = onOmniboxClick)
                         .testTag("bottom_url_bar")
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 12.dp),
+                            .padding(start = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -186,7 +220,7 @@ fun BottomBrowserBar(
                         Text(
                             text = displayText,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (activeTab.isHome) {
+                            color = if (activeTab.isHome && !activeTab.isIncognito) {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
                                 MaterialTheme.colorScheme.onSurface
@@ -195,6 +229,19 @@ fun BottomBrowserBar(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = onQrScanClick,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("bottom_qr_scan_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = "Quét mã QR",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -215,7 +262,11 @@ fun BottomBrowserBar(
                             .size(22.dp)
                             .border(
                                 width = 1.75.dp,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = if (activeTab.isIncognito) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 shape = RoundedCornerShape(6.dp)
                             ),
                         contentAlignment = Alignment.Center
@@ -224,7 +275,11 @@ fun BottomBrowserBar(
                             text = tabLabel,
                             fontSize = if (tabCount >= 10) 10.sp else 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (activeTab.isIncognito) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             maxLines = 1
                         )
                     }

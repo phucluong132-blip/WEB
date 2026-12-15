@@ -12,8 +12,18 @@
     @androidx.room.* <methods>;
 }
 
-# Preserve UpdateMetadata data model
+# Preserve JavascriptInterface bridge methods used by WebView
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Preserve Reader Mode & UpdateMetadata data models
 -keep class com.example.update.UpdateMetadata { *; }
+-keep class com.example.browser.ReaderArticle { *; }
+-keep class com.example.browser.ReaderBlock { *; }
+
+# ZXing & Biometric
+-dontwarn com.google.zxing.**
 
 # Keep FileProvider & AndroidX core startup classes
 -keep class androidx.core.content.FileProvider { *; }

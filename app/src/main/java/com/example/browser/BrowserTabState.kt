@@ -24,10 +24,24 @@ enum class BrowserSheet {
     MENU,
     BOOKMARKS,
     HISTORY,
-    DOWNLOADS
+    DOWNLOADS,
+    READER,
+    QR_SCANNER
 }
 
 enum class TabFilter {
     NORMAL,
     INCOGNITO
+}
+
+enum class SearchEngine(val displayName: String, val queryUrlPrefix: String) {
+    GOOGLE("Google", "https://www.google.com/search?q="),
+    DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
+    BING("Bing", "https://www.bing.com/search?q=")
+}
+
+enum class ReaderThemePreset {
+    LIGHT,
+    SEPIA,
+    DARK
 }

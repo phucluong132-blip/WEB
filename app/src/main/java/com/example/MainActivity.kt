@@ -1,12 +1,21 @@
 package com.example
 
+import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
 import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,15 +43,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.example.browser.BrowserSheet
 import com.example.browser.BrowserTab
+import com.example.browser.IncognitoBiometricHelper
 import com.example.browser.TabFilter
 import com.example.ui.BrowserViewModel
 import com.example.ui.components.BookmarksScreen
@@ -55,7 +71,11 @@ import com.example.ui.components.HomeScreen
 import com.example.ui.components.IncognitoPrivacyLockOverlay
 import com.example.ui.components.IncognitoSplashOverlay
 import com.example.ui.components.IncognitoTopStatusBar
+import com.example.ui.components.LinkContextMenuDialog
 import com.example.ui.components.OmniboxSheet
+import com.example.ui.components.QrScannerSheet
+import com.example.ui.components.ReaderModeScreen
+import com.example.ui.components.ShareLinkDialog
 import com.example.ui.components.TabSwitcherSheet
 import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.theme.ProvideVeloResponsiveMetrics
@@ -64,9 +84,13 @@ import com.example.update.AppUpdater
 import com.example.update.UpdateDownloadState
 import java.io.File
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: BrowserViewModel by viewModels()
+
+    private var customVideoView by mutableStateOf<View?>(null)
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var isInPipMode by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,12 +103,26 @@ class MainActivity : ComponentActivity() {
             val history by viewModel.history.collectAsStateWithLifecycle()
             val speedDials by viewModel.speedDials.collectAsStateWithLifecycle()
             val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+            val offlinePages by viewModel.offlinePages.collectAsStateWithLifecycle()
             val isBookmarked by viewModel.isCurrentPageBookmarked.collectAsStateWithLifecycle()
 
             val activeTab = uiState.activeTab
             val lifecycleOwner = LocalLifecycleOwner.current
             val snackbarHostState = remember { SnackbarHostState() }
             val context = LocalContext.current
+
+            DisposableEffect(Unit) {
+                viewModel.onShowFullscreenVideo = { view, callback ->
+                    enterFullscreenVideo(view, callback)
+                }
+                viewModel.onHideFullscreenVideo = {
+                    exitFullscreenVideo(invokeCallback = false)
+                }
+                onDispose {
+                    viewModel.onShowFullscreenVideo = null
+                    viewModel.onHideFullscreenVideo = null
+                }
+            }
 
             var canInstallPackages by remember {
                 mutableStateOf(AppUpdater.canRequestPackageInstalls(context))
@@ -124,6 +162,19 @@ class MainActivity : ComponentActivity() {
                     if (settingsIntent != null) {
                         installPermissionLauncher.launch(settingsIntent)
                     }
+                }
+            }
+
+            fun triggerIncognitoUnlock() {
+                if (viewModel.uiState.value.isIncognitoLockEnabled) {
+                    IncognitoBiometricHelper.promptUnlock(
+                        activity = this@MainActivity,
+                        onSuccess = { viewModel.unlockIncognitoPrivacy() },
+                        onFallbackDirectUnlock = { viewModel.unlockIncognitoPrivacy() },
+                        onError = { err -> viewModel.showMessage(err) }
+                    )
+                } else {
+                    viewModel.unlockIncognitoPrivacy()
                 }
             }
 
@@ -183,13 +234,16 @@ class MainActivity : ComponentActivity() {
                 themeMode = uiState.themeMode
             ) {
                 BackHandler(
-                    enabled = uiState.isIncognitoPrivacyLocked ||
+                    enabled = customVideoView != null ||
+                        uiState.isIncognitoPrivacyLocked ||
                         uiState.activeSheet != BrowserSheet.NONE ||
                         uiState.isFindInPageVisible ||
                         !activeTab.isHome
                 ) {
-                    if (!uiState.isIncognitoPrivacyLocked) {
-                        viewModel.goBack()
+                    when {
+                        customVideoView != null -> exitFullscreenVideo(invokeCallback = true)
+                        uiState.isIncognitoPrivacyLocked -> Unit
+                        else -> viewModel.goBack()
                     }
                 }
 
@@ -204,7 +258,7 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .imePadding()
                         ) {
-                            if (activeTab.isIncognito) {
+                            if (activeTab.isIncognito && !isInPipMode && customVideoView == null) {
                                 IncognitoTopStatusBar(
                                     incognitoTabCount = uiState.tabs.count { it.isIncognito },
                                     onWipeAllIncognito = viewModel::wipeAllIncognitoTabs
@@ -229,14 +283,21 @@ class MainActivity : ComponentActivity() {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .then(if (!activeTab.isIncognito) Modifier.statusBarsPadding() else Modifier)
+                                            .then(
+                                                if (!activeTab.isIncognito && !isInPipMode && customVideoView == null) {
+                                                    Modifier.statusBarsPadding()
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                     ) {
                                         WebPageContainer(
                                             activeTab = activeTab,
+                                            swipeRefreshEnabled = !isInPipMode && customVideoView == null,
                                             viewModel = viewModel,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                        if (uiState.isFindInPageVisible) {
+                                        if (uiState.isFindInPageVisible && !isInPipMode) {
                                             FindInPageBar(
                                                 query = uiState.findQuery,
                                                 activeMatchIndex = uiState.findActiveMatchIndex,
@@ -252,25 +313,33 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            if (uiState.activeSheet == BrowserSheet.NONE && !isImeVisible) {
+                            if (uiState.activeSheet == BrowserSheet.NONE &&
+                                !isImeVisible &&
+                                !isInPipMode &&
+                                customVideoView == null
+                            ) {
                                 BottomBrowserBar(
                                     activeTab = activeTab,
                                     tabCount = uiState.tabs.size,
                                     onBackClick = { viewModel.goBack() },
                                     onHomeClick = { viewModel.goHome() },
                                     onOmniboxClick = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
+                                    onQrScanClick = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
+                                    onSwipeAdjacentTab = viewModel::switchAdjacentTab,
                                     onTabsClick = { viewModel.openSheet(BrowserSheet.TAB_SWITCHER) },
                                     onMenuClick = { viewModel.openSheet(BrowserSheet.MENU) }
                                 )
                             }
                         }
 
-                        SnackbarHost(
-                            hostState = snackbarHostState,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .statusBarsPadding()
-                        )
+                        if (!isInPipMode) {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                            )
+                        }
 
                         when (uiState.activeSheet) {
                             BrowserSheet.TAB_SWITCHER -> {
@@ -283,6 +352,7 @@ class MainActivity : ComponentActivity() {
                                     onCloseTab = viewModel::closeTab,
                                     onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
                                     onCloseAllTabs = viewModel::closeAllTabs,
+                                    onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
                                     onDismiss = viewModel::closeSheet
                                 )
                             }
@@ -290,11 +360,14 @@ class MainActivity : ComponentActivity() {
                             BrowserSheet.OMNIBOX -> {
                                 OmniboxSheet(
                                     query = uiState.omniboxQuery,
+                                    searchEngine = uiState.searchEngine,
+                                    searchSuggestions = uiState.searchSuggestions,
                                     historySuggestions = uiState.omniboxSuggestions,
                                     recentHistory = history,
                                     bookmarks = bookmarks,
                                     isIncognito = activeTab.isIncognito,
                                     onQueryChange = viewModel::updateOmniboxQuery,
+                                    onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
                                     onSubmit = viewModel::navigateTo,
                                     onDismiss = viewModel::closeSheet
                                 )
@@ -304,21 +377,38 @@ class MainActivity : ComponentActivity() {
                                 BrowserMenuSheet(
                                     activeTab = activeTab,
                                     themeMode = uiState.themeMode,
+                                    searchEngine = uiState.searchEngine,
+                                    textZoomPercent = uiState.textZoomPercent,
                                     isBookmarked = isBookmarked,
                                     isAdBlockEnabled = uiState.isAdBlockEnabled,
                                     isDataSaverEnabled = uiState.isDataSaverEnabled,
+                                    isCookieBannerBlockEnabled = uiState.isCookieBannerBlockEnabled,
+                                    isForceZoomEnabled = uiState.isForceZoomEnabled,
+                                    isIncognitoLockEnabled = uiState.isIncognitoLockEnabled,
+                                    autoClearOnExit = uiState.autoClearOnExit,
                                     totalAdsBlocked = uiState.totalAdsBlocked,
                                     isCheckingUpdate = uiState.isCheckingUpdate,
                                     onDismiss = viewModel::closeSheet,
                                     onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
                                     onSelectThemeMode = viewModel::setThemeMode,
+                                    onSelectSearchEngine = viewModel::setSearchEngine,
+                                    onChangeTextZoom = viewModel::setTextZoomPercent,
                                     onToggleBookmark = viewModel::toggleBookmarkForCurrentPage,
                                     onReload = viewModel::reloadOrStop,
                                     onClearCacheAndReload = viewModel::clearCacheAndReloadActiveTab,
+                                    onOpenReaderMode = viewModel::openReaderMode,
+                                    onSaveOffline = viewModel::saveCurrentPageOffline,
+                                    onTranslatePage = viewModel::translateCurrentPageToVietnamese,
+                                    onShareLink = viewModel::openShareDialog,
+                                    onToggleDesktopMode = viewModel::toggleDesktopMode,
                                     onOpenFindInPage = viewModel::openFindInPage,
                                     onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
                                     onToggleAdBlock = viewModel::toggleAdBlock,
                                     onToggleDataSaver = viewModel::toggleDataSaver,
+                                    onToggleCookieBannerBlock = viewModel::toggleCookieBannerBlock,
+                                    onToggleForceZoom = viewModel::toggleForceZoom,
+                                    onToggleIncognitoLock = viewModel::toggleIncognitoLock,
+                                    onToggleAutoClearOnExit = viewModel::toggleAutoClearOnExit,
                                     onOpenBookmarks = { viewModel.openSheet(BrowserSheet.BOOKMARKS) },
                                     onOpenHistory = { viewModel.openSheet(BrowserSheet.HISTORY) },
                                     onOpenDownloads = { viewModel.openSheet(BrowserSheet.DOWNLOADS) },
@@ -329,8 +419,11 @@ class MainActivity : ComponentActivity() {
                             BrowserSheet.BOOKMARKS -> {
                                 BookmarksScreen(
                                     bookmarks = bookmarks,
+                                    offlinePages = offlinePages,
                                     onOpenUrl = viewModel::navigateTo,
                                     onDeleteBookmark = viewModel::deleteBookmark,
+                                    onOpenOfflinePage = viewModel::openOfflinePage,
+                                    onDeleteOfflinePage = viewModel::deleteOfflinePage,
                                     onDismiss = viewModel::closeSheet
                                 )
                             }
@@ -348,14 +441,110 @@ class MainActivity : ComponentActivity() {
                             BrowserSheet.DOWNLOADS -> {
                                 DownloadsScreen(
                                     downloads = downloads,
+                                    offlinePages = offlinePages,
                                     onOpenDownload = viewModel::openDownloadedFile,
                                     onDeleteDownload = viewModel::deleteDownloadRecord,
+                                    onOpenOfflinePage = viewModel::openOfflinePage,
+                                    onDeleteOfflinePage = viewModel::deleteOfflinePage,
                                     onClearAll = viewModel::clearDownloadRecords,
                                     onDismiss = viewModel::closeSheet
                                 )
                             }
 
+                            BrowserSheet.READER -> {
+                                ReaderModeScreen(
+                                    article = uiState.readerArticle,
+                                    isLoading = uiState.isReaderLoading,
+                                    fontSizeSp = uiState.readerFontSizeSp,
+                                    themePreset = uiState.readerTheme,
+                                    onAdjustFontSize = viewModel::adjustReaderFontSize,
+                                    onSelectTheme = viewModel::setReaderTheme,
+                                    onDismiss = viewModel::closeSheet
+                                )
+                            }
+
+                            BrowserSheet.QR_SCANNER -> {
+                                QrScannerSheet(
+                                    onQrScanned = { scannedText ->
+                                        viewModel.navigateTo(scannedText)
+                                    },
+                                    onDismiss = viewModel::closeSheet
+                                )
+                            }
+
                             BrowserSheet.NONE -> Unit
+                        }
+
+                        val fullscreenVideoView = customVideoView
+                        if (fullscreenVideoView != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black)
+                            ) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        FrameLayout(ctx).apply {
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                        }
+                                    },
+                                    update = { container ->
+                                        if (container.childCount == 0 || container.getChildAt(0) !== fullscreenVideoView) {
+                                            container.removeAllViews()
+                                            (fullscreenVideoView.parent as? ViewGroup)?.removeView(fullscreenVideoView)
+                                            container.addView(fullscreenVideoView)
+                                        }
+                                    },
+                                    onRelease = { container ->
+                                        container.removeAllViews()
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        if (uiState.showShareDialog && !activeTab.isHome && activeTab.url.isNotBlank()) {
+                            ShareLinkDialog(
+                                title = activeTab.title,
+                                url = activeTab.url,
+                                onShareExternal = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
+                                        putExtra(Intent.EXTRA_TEXT, activeTab.url)
+                                    }
+                                    startActivity(Intent.createChooser(shareIntent, "Chia sẻ liên kết"))
+                                },
+                                onCopyUrl = {
+                                    copyToClipboard(context, activeTab.url)
+                                    viewModel.showMessage("Đã sao chép liên kết")
+                                },
+                                onDismiss = viewModel::dismissShareDialog
+                            )
+                        }
+
+                        val longPressedUrl = uiState.longPressedLinkUrl
+                        if (!longPressedUrl.isNullOrBlank()) {
+                            LinkContextMenuDialog(
+                                linkUrl = longPressedUrl,
+                                onOpenNewTab = { url ->
+                                    viewModel.openNewTab(isIncognito = activeTab.isIncognito, initialUrl = url)
+                                },
+                                onOpenIncognitoTab = { url ->
+                                    viewModel.openNewTab(isIncognito = true, initialUrl = url)
+                                },
+                                onCopyUrl = { url ->
+                                    copyToClipboard(context, url)
+                                    viewModel.showMessage("Đã sao chép liên kết")
+                                },
+                                onDownloadUrl = { url ->
+                                    viewModel.startDownload(url = url, isIncognito = activeTab.isIncognito)
+                                },
+                                onDismiss = viewModel::dismissLinkContextMenu
+                            )
                         }
 
                         val updateMeta = uiState.availableUpdate
@@ -381,7 +570,7 @@ class MainActivity : ComponentActivity() {
 
                         IncognitoPrivacyLockOverlay(
                             visible = uiState.isIncognitoPrivacyLocked,
-                            onUnlock = viewModel::unlockIncognitoPrivacy,
+                            onUnlock = ::triggerIncognitoUnlock,
                             onWipeAndExit = viewModel::wipeAllIncognitoTabs
                         )
                     }
@@ -390,11 +579,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun enterFullscreenVideo(view: View, callback: WebChromeClient.CustomViewCallback) {
+        customVideoView = view
+        customViewCallback = callback
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun exitFullscreenVideo(invokeCallback: Boolean) {
+        val cb = customViewCallback
+        customVideoView = null
+        customViewCallback = null
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        if (invokeCallback) {
+            runCatching { cb?.onCustomViewHidden() }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val active = viewModel.uiState.value.activeTab
+            if (!active.isIncognito && viewModel.isActiveWebVideoPlaying()) {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                runCatching { enterPictureInPictureMode(params) }
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
+        if (!hasFocus && !isInPipMode) {
             viewModel.onAppFocusLost()
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            viewModel.performExitCleanupIfConfigured()
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -410,42 +648,69 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun copyToClipboard(context: Context, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("Velo Link", text))
+    }
 }
 
 @Composable
 private fun WebPageContainer(
     activeTab: BrowserTab,
+    swipeRefreshEnabled: Boolean,
     viewModel: BrowserViewModel,
     modifier: Modifier = Modifier
 ) {
-    // Re-read renderGeneration so Compose re-attaches freshly recovered WebViews immediately
     val renderGen = activeTab.renderGeneration
     AndroidView(
         factory = { context ->
-            FrameLayout(context).apply {
+            val contentFrame = FrameLayout(context).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
+            SwipeRefreshLayout(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                addView(contentFrame)
+                setOnChildScrollUpCallback { _, _ ->
+                    val wv = if (contentFrame.childCount > 0) contentFrame.getChildAt(0) as? WebView else null
+                    (wv?.scrollY ?: 0) > 0
+                }
+                setOnRefreshListener {
+                    viewModel.reloadActiveTab()
+                }
+            }
         },
-        update = { container ->
+        update = { swipeLayout ->
             @Suppress("UNUSED_VARIABLE")
             val generationTrigger = renderGen
+            val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout ?: return@AndroidView
+            swipeLayout.isEnabled = swipeRefreshEnabled
+            if (!activeTab.isLoading && swipeLayout.isRefreshing) {
+                swipeLayout.isRefreshing = false
+            }
+
             val targetWebView = viewModel.getOrCreateActiveWebView(activeTab)
-            val currentChild = if (container.childCount > 0) container.getChildAt(0) else null
+            val currentChild = if (contentFrame.childCount > 0) contentFrame.getChildAt(0) else null
             if (currentChild !== targetWebView) {
-                container.removeAllViews()
+                contentFrame.removeAllViews()
                 (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
-                container.addView(targetWebView)
+                contentFrame.addView(targetWebView)
             }
             targetWebView.visibility = View.VISIBLE
             targetWebView.onResume()
             targetWebView.resumeTimers()
         },
-        onRelease = { container ->
+        onRelease = { swipeLayout ->
+            swipeLayout.isRefreshing = false
+            val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout
             // Detach only — WebView lifecycle is owned by WebViewPoolManager, never destroyed on recomposition
-            container.removeAllViews()
+            contentFrame?.removeAllViews()
         },
         modifier = modifier
     )

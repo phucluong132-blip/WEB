@@ -6,8 +6,7 @@ import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
 /**
- * Lightweight, zero-overhead ad & tracker blocker using O(1) domain suffix lookup.
- * Designed for low-RAM devices without heavy regex lists or native filter engines.
+ * Lightweight, zero-overhead ad, tracker & cookie-banner blocker using O(1) domain suffix lookup.
  */
 object AdBlocker {
 
@@ -182,14 +181,11 @@ object AdBlocker {
         if (scheme != "http" && scheme != "https") return false
 
         val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
-        // Never block the primary domain the user intentionally navigated to
         if (mainPageHost != null && host == mainPageHost.lowercase().removePrefix("www.")) {
             return false
         }
 
-        // Never block Captcha, Turnstile, or security verification resources
         if (isCaptchaAllowed(host, url)) return false
-
         if (isBlockedHost(host)) return true
 
         val lowerUrl = url.lowercase()
@@ -199,10 +195,6 @@ object AdBlocker {
         return false
     }
 
-    /**
-     * Checks whether a main-frame navigation or pop-up redirect points to a known ad/popunder destination.
-     * Never blocks when currentHost is null (user-initiated navigation from Home/Omnibox).
-     */
     fun isPopupOrAdRedirect(url: String, currentHost: String?, isRedirect: Boolean): Boolean {
         if (currentHost == null) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
@@ -278,9 +270,6 @@ object AdBlocker {
         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
     }
 
-    /**
-     * Minimal cosmetic script injected post-load to collapse empty ad containers cleanly.
-     */
     const val COSMETIC_CLEANUP_JS: String = """
         (function() {
             try {
@@ -289,6 +278,71 @@ object AdBlocker {
                 style.id = 'velo-adblock-style';
                 style.textContent = 'ins.adsbygoogle, [id^="google_ads_"], [id*="div-gpt-ad"], .adsbygoogle, .ad-banner, .ad-container, [data-ad-slot] { display: none !important; height: 0 !important; min-height: 0 !important; }';
                 (document.head || document.documentElement).appendChild(style);
+            } catch (e) {}
+        })();
+    """
+
+    const val COOKIE_BANNER_CLEANUP_JS: String = """
+        (function() {
+            try {
+                if (document.getElementById('velo-cookie-style')) return;
+                var style = document.createElement('style');
+                style.id = 'velo-cookie-style';
+                style.textContent = '#onetrust-banner-sdk, #onetrust-consent-sdk, #CybotCookiebotDialog, .cc-window, .qc-cmp2-container, .fc-consent-root, [id*="cookie-consent"], [id*="cookie-banner"], [id*="cookie-notice"], [class*="cookie-consent"], [class*="cookie-banner"], [class*="cookie-notice"], [aria-label*="cookie consent" i] { display: none !important; visibility: hidden !important; pointer-events: none !important; height: 0 !important; }';
+                (document.head || document.documentElement).appendChild(style);
+                if (document.body && getComputedStyle(document.body).overflow === 'hidden') {
+                    var blockers = document.querySelectorAll('#onetrust-consent-sdk, #CybotCookiebotDialog, .qc-cmp2-container, .fc-consent-root');
+                    if (blockers.length > 0) {
+                        document.documentElement.style.setProperty('overflow', 'auto', 'important');
+                        document.body.style.setProperty('overflow', 'auto', 'important');
+                    }
+                }
+            } catch (e) {}
+        })();
+    """
+
+    const val FORCE_ZOOM_VIEWPORT_JS: String = """
+        (function() {
+            try {
+                var metas = document.querySelectorAll('meta[name="viewport"]');
+                if (metas.length > 0) {
+                    var content = metas[0].getAttribute('content') || '';
+                    content = content
+                        .replace(/user-scalable\s*=\s*(no|0|false)/gi, 'user-scalable=yes')
+                        .replace(/maximum-scale\s*=\s*[0-9.]+/gi, 'maximum-scale=5.0');
+                    if (content.indexOf('user-scalable') === -1) {
+                        content += ', user-scalable=yes';
+                    }
+                    metas[0].setAttribute('content', content);
+                }
+            } catch (e) {}
+        })();
+    """
+
+    const val VIDEO_PLAYBACK_OBSERVER_JS: String = """
+        (function() {
+            try {
+                if (window.__veloVideoHooked) return;
+                window.__veloVideoHooked = true;
+                var notify = function() {
+                    try {
+                        var videos = document.querySelectorAll('video');
+                        var playing = false;
+                        for (var i = 0; i < videos.length; i++) {
+                            var v = videos[i];
+                            if (!v.paused && !v.ended && v.readyState > 2) {
+                                playing = true;
+                                break;
+                            }
+                        }
+                        if (window.VeloVideoBridge) {
+                            window.VeloVideoBridge.onVideoStateChanged(playing);
+                        }
+                    } catch (e) {}
+                };
+                document.addEventListener('play', notify, true);
+                document.addEventListener('pause', notify, true);
+                document.addEventListener('ended', notify, true);
             } catch (e) {}
         })();
     """
@@ -302,13 +356,17 @@ object UrlUtils {
         "^(https?://)?(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?(/.*)?$"
     )
 
-    fun resolveInputToUrl(rawInput: String): String {
+    fun resolveInputToUrl(
+        rawInput: String,
+        searchEngine: SearchEngine = SearchEngine.GOOGLE
+    ): String {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return ""
 
         if (trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) ||
-            trimmed.startsWith("about:", ignoreCase = true)
+            trimmed.startsWith("about:", ignoreCase = true) ||
+            trimmed.startsWith("file://", ignoreCase = true)
         ) {
             return trimmed
         }
@@ -320,11 +378,17 @@ object UrlUtils {
         }
 
         val encoded = runCatching { URLEncoder.encode(trimmed, "UTF-8") }.getOrElse { trimmed }
-        return "https://www.google.com/search?q=$encoded"
+        return "${searchEngine.queryUrlPrefix}$encoded"
+    }
+
+    fun buildTranslateToVietnameseUrl(pageUrl: String): String {
+        val encoded = runCatching { URLEncoder.encode(pageUrl, "UTF-8") }.getOrElse { pageUrl }
+        return "https://translate.google.com/translate?sl=auto&tl=vi&u=$encoded"
     }
 
     fun extractDisplayDomain(url: String): String {
         if (url.isBlank()) return ""
+        if (url.startsWith("file://", ignoreCase = true)) return "Trang ngoại tuyến"
         return runCatching {
             val host = Uri.parse(url).host.orEmpty()
             host.removePrefix("www.").ifBlank { url }
@@ -332,4 +396,16 @@ object UrlUtils {
     }
 
     fun isHttps(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
+
+    fun isLikelyQuery(input: String): Boolean {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.startsWith("http://", true) ||
+            trimmed.startsWith("https://", true) ||
+            trimmed.startsWith("file://", true)
+        ) {
+            return false
+        }
+        return trimmed.contains(' ') || (!domainPattern.matches(trimmed) && !ipPattern.matches(trimmed))
+    }
 }

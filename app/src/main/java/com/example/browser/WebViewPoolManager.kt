@@ -15,6 +15,7 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
@@ -46,17 +47,24 @@ interface WebViewEventCallbacks {
     fun onOpenUrlInNewTab(url: String, isIncognito: Boolean) {}
     fun onCacheCleared() {}
     fun onExternalAppFailed() {}
+    fun onShowCustomVideoView(view: View, callback: WebChromeClient.CustomViewCallback) {}
+    fun onHideCustomVideoView() {}
+    fun onLinkLongPressed(tabId: String, url: String) {}
 }
 
 /**
- * RAM-aware WebView pool that preserves live WebView instances across recompositions,
- * saves/restores Bundle state across OS backgrounding, auto-recovers from onRenderProcessGone,
- * enforces a 50MB disk cache limit, and safely handles downloads & external intents.
+ * RAM-aware WebView pool preserving live instances across recompositions,
+ * saving/restoring Bundle state across OS backgrounding, auto-recovering from onRenderProcessGone,
+ * handling fullscreen video & PiP playback detection, web archive saving, textZoom/forceZoom,
+ * and isolating Incognito storage.
  */
 class WebViewPoolManager(
     context: Context,
     private val isAdBlockEnabledProvider: () -> Boolean,
     private val isDataSaverEnabledProvider: () -> Boolean = { false },
+    private val isCookieBannerBlockEnabledProvider: () -> Boolean = { true },
+    private val textZoomPercentProvider: () -> Int = { 100 },
+    private val isForceZoomEnabledProvider: () -> Boolean = { true },
     private val callbacks: WebViewEventCallbacks
 ) {
     private val appContext: Context = context.applicationContext
@@ -71,6 +79,7 @@ class WebViewPoolManager(
     private val activeDesktopFlags = HashMap<String, Boolean>()
     private val currentHosts = HashMap<String, String?>()
     private val incognitoTabIds = HashSet<String>()
+    private val videoPlayingByTab = HashMap<String, Boolean>()
 
     @Volatile
     private var lastCacheCheckMs: Long = 0L
@@ -86,6 +95,7 @@ class WebViewPoolManager(
                     webView.saveState(bundle)
                     savedStates[tabId] = bundle
                 }
+                videoPlayingByTab.remove(tabId)
                 detachAndDestroy(webView, clearCache = isIncog)
                 return true
             }
@@ -104,7 +114,9 @@ class WebViewPoolManager(
             applyDesktopModeIfNeeded(existing, tab.id, tab.isDesktopMode)
             updateCacheMode(existing, tab.isIncognito)
             applyDataSaverSettings(existing.settings, isDataSaverEnabledProvider())
+            existing.settings.textZoom = textZoomPercentProvider()
             existing.settings.javaScriptCanOpenWindowsAutomatically = !isAdBlockEnabledProvider()
+            existing.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
             existing.visibility = View.VISIBLE
             existing.onResume()
             existing.resumeTimers()
@@ -124,6 +136,7 @@ class WebViewPoolManager(
         val saved = savedStates.remove(tab.id)
         val restored = saved != null && webView.restoreState(saved) != null
         if (!restored && tab.url.isNotBlank() && !tab.isHome) {
+            webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
             webView.loadUrl(tab.url)
         }
         return webView
@@ -131,10 +144,14 @@ class WebViewPoolManager(
 
     fun getExisting(tabId: String): WebView? = pool[tabId]
 
+    fun isTabPlayingVideo(tabId: String): Boolean = videoPlayingByTab[tabId] == true
+
     fun loadUrl(tab: BrowserTab, url: String) {
         val webView = getOrCreateWebView(tab)
         updateCacheMode(webView, tab.isIncognito)
+        webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(url)
         currentHosts[tab.id] = runCatching { Uri.parse(url).host }.getOrNull()
+        videoPlayingByTab[tab.id] = false
         webView.onResume()
         webView.resumeTimers()
         webView.loadUrl(url)
@@ -147,6 +164,7 @@ class WebViewPoolManager(
                 view.resumeTimers()
                 view.invalidate()
             } else {
+                videoPlayingByTab[id] = false
                 view.onPause()
             }
         }
@@ -154,13 +172,10 @@ class WebViewPoolManager(
 
     fun pauseTab(tabId: String?) {
         if (tabId == null) return
+        videoPlayingByTab[tabId] = false
         pool[tabId]?.onPause()
     }
 
-    /**
-     * Saves non-incognito WebView state bundles before pausing when the app moves to background,
-     * so OS process/renderer reclamation never leaves a blank screen on return.
-     */
     fun saveStatesAndPauseAll() {
         pool.forEach { (tabId, view) ->
             if (!incognitoTabIds.contains(tabId) && !view.url.isNullOrBlank() && view.url != "about:blank") {
@@ -173,11 +188,6 @@ class WebViewPoolManager(
         }
     }
 
-    /**
-     * Ensures the active WebView resumes cleanly with timers running and recovers automatically
-     * if its content or renderer was lost while backgrounded.
-     * Returns true if a new WebView instance had to be recreated.
-     */
     fun resumeActiveTab(tab: BrowserTab): Boolean {
         if (tab.isHome) {
             pool.values.firstOrNull()?.resumeTimers()
@@ -192,6 +202,7 @@ class WebViewPoolManager(
                 val saved = savedStates.remove(tab.id)
                 val restored = saved != null && existing.restoreState(saved) != null
                 if (!restored) {
+                    existing.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
                     existing.loadUrl(tab.url)
                 }
             }
@@ -204,6 +215,7 @@ class WebViewPoolManager(
             recreated.onResume()
             recreated.resumeTimers()
             if (recreated.url.isNullOrBlank()) {
+                recreated.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
                 recreated.loadUrl(tab.url)
             } else {
                 recreated.reload()
@@ -213,10 +225,6 @@ class WebViewPoolManager(
         return false
     }
 
-    /**
-     * Rebuilds a fresh WebView immediately after Android kills the WebView renderer process,
-     * restoring state or reloading the current URL so the screen never remains white.
-     */
     fun recoverAfterRendererGone(tab: BrowserTab, recoveryUrl: String): WebView {
         val targetUrl = recoveryUrl.ifBlank { tab.url }
         val freshView = getOrCreateWebView(tab.copy(url = targetUrl))
@@ -226,6 +234,7 @@ class WebViewPoolManager(
         if (!freshView.url.isNullOrBlank()) {
             freshView.reload()
         } else if (targetUrl.isNotBlank() && !tab.isHome) {
+            freshView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(targetUrl)
             freshView.loadUrl(targetUrl)
         }
         return freshView
@@ -236,6 +245,7 @@ class WebViewPoolManager(
         activeDesktopFlags.remove(tabId)
         currentHosts.remove(tabId)
         incognitoTabIds.remove(tabId)
+        videoPlayingByTab.remove(tabId)
         pool.remove(tabId)?.let { detachAndDestroy(it, clearCache = wasIncognito) }
 
         if (wasIncognito && remainingIncognitoCount == 0) {
@@ -249,6 +259,7 @@ class WebViewPoolManager(
         activeDesktopFlags.clear()
         currentHosts.clear()
         incognitoTabIds.clear()
+        videoPlayingByTab.clear()
         val views = pool.values.toList()
         pool.clear()
         views.forEach { detachAndDestroy(it, clearCache = clearIncognito) }
@@ -292,6 +303,80 @@ class WebViewPoolManager(
         }
     }
 
+    fun applyTextZoomToAll(percent: Int) {
+        val safePercent = percent.coerceIn(80, 150)
+        pool.values.forEach { webView ->
+            webView.settings.textZoom = safePercent
+        }
+    }
+
+    fun applyForceZoomToAll(enabled: Boolean) {
+        if (!enabled) return
+        pool.values.forEach { webView ->
+            webView.evaluateJavascript(AdBlocker.FORCE_ZOOM_VIEWPORT_JS, null)
+        }
+    }
+
+    fun applyCookieBannerBlockToAll(enabled: Boolean) {
+        if (!enabled) return
+        pool.values.forEach { webView ->
+            webView.evaluateJavascript(AdBlocker.COOKIE_BANNER_CLEANUP_JS, null)
+        }
+    }
+
+    fun applyDesktopModeAndReload(tab: BrowserTab) {
+        val webView = pool[tab.id] ?: return
+        applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)
+        if (!tab.isHome && tab.url.isNotBlank()) {
+            webView.reload()
+        }
+    }
+
+    fun extractReaderContent(tabId: String, onResult: (ReaderArticle?) -> Unit) {
+        val webView = pool[tabId]
+        if (webView == null) {
+            onResult(null)
+            return
+        }
+        webView.evaluateJavascript(ReaderExtractor.EXTRACTION_JS) { raw ->
+            onResult(ReaderExtractor.parseExtractedJson(raw))
+        }
+    }
+
+    fun saveCurrentPageArchive(
+        tabId: String,
+        title: String,
+        onSaved: (filePath: String, fileSizeBytes: Long) -> Unit,
+        onFailed: () -> Unit
+    ) {
+        val webView = pool[tabId]
+        if (webView == null) {
+            onFailed()
+            return
+        }
+        val dir = offlinePagesDir(appContext).apply { mkdirs() }
+        val safeSlug = title
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .trim('_')
+            .take(36)
+            .ifBlank { "page" }
+        val targetFile = File(dir, "${safeSlug}_${System.currentTimeMillis()}.mht")
+        runCatching {
+            webView.saveWebArchive(targetFile.absolutePath, false) { savedPath ->
+                if (!savedPath.isNullOrBlank()) {
+                    val savedFile = File(savedPath)
+                    if (savedFile.exists() && savedFile.length() > 0L) {
+                        onSaved(savedFile.absolutePath, savedFile.length())
+                        return@saveWebArchive
+                    }
+                }
+                onFailed()
+            }
+        }.onFailure {
+            onFailed()
+        }
+    }
+
     fun clearCacheAndReload(tabId: String) {
         val webView = pool[tabId]
         webView?.clearCache(true)
@@ -315,6 +400,14 @@ class WebViewPoolManager(
         }.start()
     }
 
+    private fun isAllowedOfflineArchiveUrl(url: String): Boolean {
+        if (!url.startsWith("file://", ignoreCase = true)) return false
+        val path = runCatching { Uri.parse(url).path }.getOrNull() ?: return false
+        val archiveRoot = offlinePagesDir(appContext).canonicalPath
+        val targetCanonical = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
+        return targetCanonical.startsWith(archiveRoot)
+    }
+
     private fun applyDataSaverSettings(settings: WebSettings, enabled: Boolean) {
         settings.loadsImagesAutomatically = !enabled
         settings.blockNetworkImage = enabled
@@ -323,6 +416,8 @@ class WebViewPoolManager(
     private fun clearIncognitoFootprint() {
         runCatching {
             CookieManager.getInstance().removeSessionCookies(null)
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()
         }
     }
@@ -331,6 +426,8 @@ class WebViewPoolManager(
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
         webView.onPause()
+        webView.removeJavascriptInterface("VeloVideoBridge")
+        webView.setOnLongClickListener(null)
         webView.setFindListener(null)
         webView.setDownloadListener(null)
         webView.webChromeClient = null
@@ -344,7 +441,7 @@ class WebViewPoolManager(
         webView.destroy()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     private fun createConfiguredWebView(tab: BrowserTab): WebView {
         val webView = WebView(appContext).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -365,13 +462,15 @@ class WebViewPoolManager(
         @Suppress("DEPRECATION")
         settings.saveFormData = false
         applyDataSaverSettings(settings, isDataSaverEnabledProvider())
+        settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
+        settings.textZoom = textZoomPercentProvider()
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.mediaPlaybackRequiresUserGesture = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        settings.allowFileAccess = false
+        settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
         settings.allowContentAccess = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.safeBrowsingEnabled = true
@@ -384,7 +483,40 @@ class WebViewPoolManager(
         applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)
 
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !tab.isIncognito)
+
+        webView.addJavascriptInterface(
+            object {
+                @JavascriptInterface
+                fun onVideoStateChanged(playing: Boolean) {
+                    videoPlayingByTab[tab.id] = playing
+                }
+            },
+            "VeloVideoBridge"
+        )
+
+        webView.setOnLongClickListener { view ->
+            val hit = (view as? WebView)?.hitTestResult ?: return@setOnLongClickListener false
+            if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            ) {
+                val msg = mainHandler.obtainMessage()
+                msg.target = Handler(Looper.getMainLooper()) { resultMsg ->
+                    val href = resultMsg.data?.getString("url")?.takeIf {
+                        it.startsWith("http://", true) || it.startsWith("https://", true)
+                    } ?: hit.extra?.takeIf {
+                        it.startsWith("http://", true) || it.startsWith("https://", true)
+                    }
+                    if (!href.isNullOrBlank()) {
+                        callbacks.onLinkLongPressed(tab.id, href)
+                    }
+                    true
+                }
+                view.requestFocusNodeHref(msg)
+                return@setOnLongClickListener true
+            }
+            false
+        }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -395,6 +527,17 @@ class WebViewPoolManager(
                 if (!title.isNullOrBlank()) {
                     callbacks.onTitleReceived(tab.id, title)
                 }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null && callback != null) {
+                    videoPlayingByTab[tab.id] = true
+                    callbacks.onShowCustomVideoView(view, callback)
+                }
+            }
+
+            override fun onHideCustomView() {
+                callbacks.onHideCustomVideoView()
             }
 
             override fun onCreateWindow(
@@ -508,6 +651,11 @@ class WebViewPoolManager(
                     return false
                 }
 
+                if (scheme == "file" && isAllowedOfflineArchiveUrl(urlString)) {
+                    view?.settings?.allowFileAccess = true
+                    return false
+                }
+
                 handleExternalUri(targetUri, view)
                 return true
             }
@@ -532,6 +680,7 @@ class WebViewPoolManager(
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 val safeUrl = url.orEmpty()
                 if (safeUrl == "about:blank") return
+                videoPlayingByTab[tab.id] = false
                 currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
                 callbacks.onPageStarted(tab.id, safeUrl)
             }
@@ -539,17 +688,28 @@ class WebViewPoolManager(
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url ?: view?.url.orEmpty()
                 if (safeUrl == "about:blank") return
-                runCatching { CookieManager.getInstance().flush() }
-                if (!tab.isIncognito && view != null) {
-                    val snapshot = Bundle()
-                    if (view.saveState(snapshot) != null) {
-                        savedStates[tab.id] = snapshot
+                if (!tab.isIncognito) {
+                    runCatching { CookieManager.getInstance().flush() }
+                    if (view != null) {
+                        val snapshot = Bundle()
+                        if (view.saveState(snapshot) != null) {
+                            savedStates[tab.id] = snapshot
+                        }
                     }
+                } else {
+                    view?.clearFormData()
                 }
                 val title = view?.title?.takeIf { it.isNotBlank() } ?: UrlUtils.extractDisplayDomain(safeUrl)
                 if (isAdBlockEnabledProvider()) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_CLEANUP_JS, null)
                 }
+                if (isCookieBannerBlockEnabledProvider()) {
+                    view?.evaluateJavascript(AdBlocker.COOKIE_BANNER_CLEANUP_JS, null)
+                }
+                if (isForceZoomEnabledProvider()) {
+                    view?.evaluateJavascript(AdBlocker.FORCE_ZOOM_VIEWPORT_JS, null)
+                }
+                view?.evaluateJavascript(AdBlocker.VIDEO_PLAYBACK_OBSERVER_JS, null)
                 enforceCacheLimitIfNeeded(force = false)
                 callbacks.onPageFinished(
                     tabId = tab.id,
@@ -564,6 +724,7 @@ class WebViewPoolManager(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
+                videoPlayingByTab[tab.id] = false
                 val recoveryUrl = view?.url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: tab.url
                 pool.remove(tab.id)?.let { deadView ->
                     detachAndDestroy(deadView, clearCache = tab.isIncognito)
@@ -765,6 +926,8 @@ class WebViewPoolManager(
         private const val MOBILE_FALLBACK_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
+        fun offlinePagesDir(context: Context): File = File(context.filesDir, "offline_pages")
+
         fun stripWebViewMarker(defaultUserAgent: String): String {
             if (defaultUserAgent.isBlank()) return MOBILE_FALLBACK_USER_AGENT
             return defaultUserAgent
@@ -882,6 +1045,30 @@ class WebViewPoolManager(
             }
             val downloadId = dm.enqueue(request)
             return downloadId to fileName
+        }
+
+        fun queryDownloadMetadata(context: Context, systemDownloadId: Long): Pair<Long, String> {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                ?: return -1L to ""
+            val query = DownloadManager.Query().setFilterById(systemDownloadId)
+            return runCatching {
+                dm.query(query)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val sizeIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                        val uriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else -1L
+                        val localUri = if (uriIdx >= 0) cursor.getString(uriIdx).orEmpty() else ""
+                        val path = if (localUri.startsWith("file://")) {
+                            Uri.parse(localUri).path.orEmpty()
+                        } else {
+                            ""
+                        }
+                        size to path
+                    } else {
+                        -1L to ""
+                    }
+                } ?: (-1L to "")
+            }.getOrDefault(-1L to "")
         }
     }
 }

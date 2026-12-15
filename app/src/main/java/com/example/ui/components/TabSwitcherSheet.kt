@@ -54,6 +54,7 @@ import com.example.R
 import com.example.browser.BrowserTab
 import com.example.browser.TabFilter
 import com.example.browser.UrlUtils
+import com.example.ui.theme.IncognitoAlertAccent
 import com.example.ui.theme.LocalVeloResponsive
 
 @Composable
@@ -66,6 +67,7 @@ fun TabSwitcherSheet(
     onCloseTab: (String) -> Unit,
     onNewTab: (Boolean) -> Unit,
     onCloseAllTabs: (Boolean?) -> Unit,
+    onWipeAllIncognito: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,7 +128,7 @@ fun TabSwitcherSheet(
                 FilterChip(
                     selected = tabFilter == TabFilter.NORMAL,
                     onClick = { onFilterChange(TabFilter.NORMAL) },
-                    label = { Text("Thường ($normalCount)") },
+                    label = { Text("Tab thường ($normalCount)") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Public,
@@ -140,7 +142,7 @@ fun TabSwitcherSheet(
                 FilterChip(
                     selected = tabFilter == TabFilter.INCOGNITO,
                     onClick = { onFilterChange(TabFilter.INCOGNITO) },
-                    label = { Text("Ẩn danh ($incognitoCount)") },
+                    label = { Text("Tab ẩn danh ($incognitoCount)") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
@@ -150,6 +152,42 @@ fun TabSwitcherSheet(
                     },
                     modifier = Modifier.testTag("filter_incognito_tabs")
                 )
+            }
+
+            if (incognitoCount > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = IncognitoAlertAccent.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = responsive.maxSheetWidth)
+                        .padding(horizontal = 16.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onWipeAllIncognito)
+                        .testTag("wipe_all_incognito_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = IncognitoAlertAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Đóng tất cả tab ẩn danh ($incognitoCount)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IncognitoAlertAccent
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -232,7 +270,7 @@ fun TabSwitcherSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = { onCloseAllTabs(null) },
+                        onClick = { onCloseAllTabs(tabFilter == TabFilter.INCOGNITO) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("close_all_tabs_button")
@@ -245,7 +283,11 @@ fun TabSwitcherSheet(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.close_all_tabs),
+                            text = if (tabFilter == TabFilter.INCOGNITO) {
+                                "Xóa ẩn danh"
+                            } else {
+                                stringResource(R.string.close_all_tabs)
+                            },
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -326,12 +368,21 @@ private fun MobileTabCard(
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = initial,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        if (tab.isIncognito) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        } else {
+                            Text(
+                                text = initial,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(

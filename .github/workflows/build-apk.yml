@@ -77,8 +77,8 @@ jobs:
       - name: Build APK & Generate Update Manifest
         run: |
           MINOR_PATCH=$((GITHUB_RUN_NUMBER))
-          VERSION_CODE=$((110 + GITHUB_RUN_NUMBER))
-          VERSION_NAME="1.1.${MINOR_PATCH}"
+          VERSION_CODE=$((150 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.5.${MINOR_PATCH}"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "Building Velo APK versionCode=$VERSION_CODE versionName=$VERSION_NAME"
           ./gradlew assembleDebug -PveloVersionCode="$VERSION_CODE" -PveloVersionName="$VERSION_NAME"
@@ -87,10 +87,10 @@ jobs:
             "versionCode": $VERSION_CODE,
             "versionName": "$VERSION_NAME",
             "changelog": [
-              "Sửa triệt để lỗi màn hình trắng WebView khi thoát app ra và quay lại",
-              "Giao diện trình duyệt di động tối giản với thanh công cụ 5 nút dưới đáy",
-              "Menu cài đặt nhanh gọn nhẹ cho thao tác một tay",
-              "Giữ nguyên chữ ký số cố định giúp cập nhật cài đè mượt mà"
+              "Bổ sung Chế độ Đọc sách (Sáng/Vàng dịu/Tối) & Lưu trang ngoại tuyến",
+              "Hỗ trợ Video toàn màn hình, Hình trong hình (PiP) & Chia sẻ mã QR / Quét QR",
+              "Kéo để tải lại trang, vuốt thanh địa chỉ chuyển tab & Dịch nhanh sang Tiếng Việt",
+              "Tăng cường bảo mật Ẩn danh (Khóa vân tay/PIN, Tự xóa lịch sử & cache khi thoát)"
             ],
             "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
           }

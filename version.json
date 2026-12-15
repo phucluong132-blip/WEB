@@ -1,11 +1,11 @@
 {
-  "versionCode": 110,
-  "versionName": "1.1.0",
+  "versionCode": 150,
+  "versionName": "1.5.0",
   "changelog": [
-    "Sửa triệt để lỗi màn hình trắng WebView khi thoát app ra và quay lại",
-    "Giao diện trình duyệt di động tối giản với thanh công cụ 5 nút dưới đáy",
-    "Menu cài đặt nhanh gọn nhẹ cho thao tác một tay",
-    "Giữ nguyên chữ ký số cố định giúp cập nhật cài đè mượt mà"
+    "Bổ sung Chế độ Đọc sách (Sáng/Vàng dịu/Tối) & Lưu trang ngoại tuyến",
+    "Hỗ trợ Video toàn màn hình, Hình trong hình (PiP) & Chia sẻ mã QR / Quét QR",
+    "Kéo để tải lại trang, vuốt thanh địa chỉ chuyển tab & Dịch nhanh sang Tiếng Việt",
+    "Tăng cường bảo mật Ẩn danh (Khóa vân tay/PIN, Tự xóa lịch sử & cache khi thoát)"
   ],
   "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
 }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AssistChip
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.browser.SearchEngine
 import com.example.browser.UrlUtils
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.HistoryEntity
@@ -74,11 +76,14 @@ import com.example.ui.theme.LocalVeloResponsive
 @Composable
 fun OmniboxSheet(
     query: String,
+    searchEngine: SearchEngine,
+    searchSuggestions: List<String>,
     historySuggestions: List<HistoryEntity>,
     recentHistory: List<HistoryEntity>,
     bookmarks: List<BookmarkEntity>,
     isIncognito: Boolean,
     onQueryChange: (String) -> Unit,
+    onOpenQrScanner: () -> Unit,
     onSubmit: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -134,7 +139,6 @@ fun OmniboxSheet(
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Mobile Address & Search Input Bar
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 1.dp,
@@ -201,9 +205,9 @@ fun OmniboxSheet(
                                     if (query.isEmpty()) {
                                         Text(
                                             text = if (isIncognito) {
-                                                "Tìm kiếm ẩn danh hoặc nhập URL"
+                                                "Tìm ẩn danh (${searchEngine.displayName}) hoặc URL"
                                             } else {
-                                                stringResource(R.string.search_hint)
+                                                "Tìm với ${searchEngine.displayName} hoặc nhập URL"
                                             },
                                             fontSize = responsive.omniboxTextSize,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,6 +232,20 @@ fun OmniboxSheet(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Xóa nội dung",
                                         modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = onOpenQrScanner,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("omnibox_qr_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = "Quét mã QR",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -310,7 +328,7 @@ fun OmniboxSheet(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = "Tìm hoặc đi tới: \"$query\"",
+                                    text = "Tìm trên ${searchEngine.displayName} hoặc đi tới: \"$query\"",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -356,6 +374,18 @@ fun OmniboxSheet(
                         }
                     }
 
+                    if (!isIncognito && searchSuggestions.isNotEmpty()) {
+                        items(searchSuggestions, key = { "sg_$it" }) { suggestion ->
+                            OmniboxSuggestionRow(
+                                icon = Icons.Rounded.Search,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = suggestion,
+                                subtitle = "Gợi ý từ ${searchEngine.displayName}",
+                                onClick = { onSubmit(suggestion) }
+                            )
+                        }
+                    }
+
                     if (!isIncognito) {
                         items(historySuggestions, key = { "h_${it.id}" }) { entry ->
                             OmniboxSuggestionRow(
@@ -396,7 +426,7 @@ fun OmniboxSheet(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Chế độ ẩn danh — lịch sử và gợi ý cá nhân đang được tắt.",
+                                    text = "Chế độ ẩn danh — lịch sử và gợi ý tìm kiếm trực tuyến đang được tắt.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )

@@ -36,8 +36,10 @@ data class VeloResponsiveMetrics(
     val omniboxPillHeight: Dp = 50.dp,
     val omniboxTextSize: TextUnit = 15.sp,
     val menuGridColumns: Int = 3,
-    val homeBottomClearance: Dp = 148.dp,
-    val maxSheetWidth: Dp = 680.dp
+    val homeBottomClearance: Dp = 110.dp,
+    val maxSheetWidth: Dp = 680.dp,
+    val showFullTabStrip: Boolean = false,
+    val shelfHeight: Dp = 58.dp
 )
 
 val LocalVeloResponsive = compositionLocalOf { VeloResponsiveMetrics() }
@@ -65,11 +67,13 @@ fun computeResponsiveMetrics(maxWidth: Dp, maxHeight: Dp): VeloResponsiveMetrics
             homeBrandFontSize = if (isShort) 32.sp else 36.sp,
             bottomDockHorizontalPadding = 10.dp,
             bottomDockVerticalPadding = 8.dp,
-            omniboxPillHeight = 46.dp,
+            omniboxPillHeight = 44.dp,
             omniboxTextSize = 14.sp,
             menuGridColumns = 3,
-            homeBottomClearance = 136.dp,
-            maxSheetWidth = 560.dp
+            homeBottomClearance = 104.dp,
+            maxSheetWidth = 560.dp,
+            showFullTabStrip = false,
+            shelfHeight = 54.dp
         )
 
         VeloWidthTier.COMPACT_STANDARD -> VeloResponsiveMetrics(
@@ -80,16 +84,18 @@ fun computeResponsiveMetrics(maxWidth: Dp, maxHeight: Dp): VeloResponsiveMetrics
             speedDialTileSize = if (isShort) 54.dp else 60.dp,
             speedDialCornerRadius = 21.dp,
             speedDialSpacing = 12.dp,
-            homeBrandTopPadding = if (isShort) 12.dp else 26.dp,
-            homeBrandBottomPadding = if (isShort) 12.dp else 20.dp,
+            homeBrandTopPadding = if (isShort) 12.dp else 24.dp,
+            homeBrandBottomPadding = if (isShort) 12.dp else 18.dp,
             homeBrandFontSize = if (isShort) 36.sp else 42.sp,
             bottomDockHorizontalPadding = 14.dp,
             bottomDockVerticalPadding = 10.dp,
-            omniboxPillHeight = 48.dp,
+            omniboxPillHeight = 45.dp,
             omniboxTextSize = 15.sp,
             menuGridColumns = if (maxWidth >= 400.dp) 4 else 3,
-            homeBottomClearance = 144.dp,
-            maxSheetWidth = 600.dp
+            homeBottomClearance = 110.dp,
+            maxSheetWidth = 600.dp,
+            showFullTabStrip = false,
+            shelfHeight = 58.dp
         )
 
         VeloWidthTier.MEDIUM -> VeloResponsiveMetrics(
@@ -100,16 +106,18 @@ fun computeResponsiveMetrics(maxWidth: Dp, maxHeight: Dp): VeloResponsiveMetrics
             speedDialTileSize = 64.dp,
             speedDialCornerRadius = 22.dp,
             speedDialSpacing = 16.dp,
-            homeBrandTopPadding = if (isShort) 14.dp else 32.dp,
-            homeBrandBottomPadding = if (isShort) 14.dp else 24.dp,
+            homeBrandTopPadding = if (isShort) 14.dp else 30.dp,
+            homeBrandBottomPadding = if (isShort) 14.dp else 22.dp,
             homeBrandFontSize = 46.sp,
             bottomDockHorizontalPadding = 18.dp,
             bottomDockVerticalPadding = 12.dp,
-            omniboxPillHeight = 52.dp,
+            omniboxPillHeight = 46.dp,
             omniboxTextSize = 16.sp,
             menuGridColumns = 4,
-            homeBottomClearance = 156.dp,
-            maxSheetWidth = 640.dp
+            homeBottomClearance = 114.dp,
+            maxSheetWidth = 640.dp,
+            showFullTabStrip = true,
+            shelfHeight = 60.dp
         )
 
         VeloWidthTier.EXPANDED -> VeloResponsiveMetrics(
@@ -120,16 +128,18 @@ fun computeResponsiveMetrics(maxWidth: Dp, maxHeight: Dp): VeloResponsiveMetrics
             speedDialTileSize = 66.dp,
             speedDialCornerRadius = 22.dp,
             speedDialSpacing = 18.dp,
-            homeBrandTopPadding = if (isShort) 16.dp else 36.dp,
-            homeBrandBottomPadding = if (isShort) 16.dp else 28.dp,
+            homeBrandTopPadding = if (isShort) 16.dp else 34.dp,
+            homeBrandBottomPadding = if (isShort) 16.dp else 24.dp,
             homeBrandFontSize = 48.sp,
             bottomDockHorizontalPadding = 24.dp,
             bottomDockVerticalPadding = 14.dp,
-            omniboxPillHeight = 52.dp,
+            omniboxPillHeight = 46.dp,
             omniboxTextSize = 16.sp,
             menuGridColumns = 4,
-            homeBottomClearance = 160.dp,
-            maxSheetWidth = 720.dp
+            homeBottomClearance = 116.dp,
+            maxSheetWidth = 720.dp,
+            showFullTabStrip = true,
+            shelfHeight = 62.dp
         )
     }
 }

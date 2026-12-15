@@ -27,7 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
@@ -180,7 +180,7 @@ fun DownloadsScreen(
     val formatter = remember { SimpleDateFormat("HH:mm • dd/MM", Locale.getDefault()) }
 
     LibraryScaffold(
-        title = stringResource(R.string.downloads_title),
+        title = stringResource(R.string.chromeos_files_title),
         onBack = onDismiss,
         searchQuery = search,
         onSearchChange = { search = it },
@@ -194,14 +194,14 @@ fun DownloadsScreen(
                 }
             }
         } else null,
-        emptyIcon = Icons.Rounded.Download,
+        emptyIcon = Icons.Rounded.FolderOpen,
         emptyTitle = "Chưa có tệp tải xuống",
         emptyTip = "Các tệp bạn tải về từ trình duyệt sẽ xuất hiện tại đây và trong thư mục Downloads.",
         isEmpty = filtered.isEmpty()
     ) {
         items(filtered, key = { it.id }) { item ->
             LibraryItemCard(
-                icon = Icons.Rounded.Download,
+                icon = Icons.Rounded.FolderOpen,
                 title = item.fileName,
                 subtitle = "${item.status} • ${item.url}",
                 trailingText = formatter.format(Date(item.createdAt)),

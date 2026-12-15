@@ -18,6 +18,8 @@ import com.example.browser.BrowserTab
 import com.example.browser.IncognitoCookieIsolator
 import com.example.browser.ReaderArticle
 import com.example.browser.ReaderExtractor
+import com.example.browser.SystemStatusHelper
+import com.example.browser.SystemStatusSnapshot
 import com.example.browser.TabFilter
 import com.example.browser.UrlUtils
 import com.example.browser.WebViewEventCallbacks
@@ -30,6 +32,7 @@ import com.example.data.local.DownloadEntity
 import com.example.data.local.HistoryEntity
 import com.example.data.local.ReaderThemePreset
 import com.example.data.local.SpeedDialEntity
+import com.example.ui.theme.ChromeOsThemeMode
 import com.example.update.AppUpdater
 import com.example.update.UpdateCheckResult
 import com.example.update.UpdateDownloadState
@@ -80,7 +83,12 @@ data class BrowserUiState(
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val pendingAutoInstallFile: File? = null,
     val showIncognitoSplash: Boolean = false,
-    val isIncognitoPrivacyLocked: Boolean = false
+    val isIncognitoPrivacyLocked: Boolean = false,
+    val themeMode: ChromeOsThemeMode = ChromeOsThemeMode.SYSTEM,
+    val isNightLightEnabled: Boolean = false,
+    val nightLightIntensity: Float = 0.35f,
+    val pageZoomPercent: Int = 100,
+    val systemStatus: SystemStatusSnapshot = SystemStatusSnapshot()
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -107,7 +115,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             isScrollToolbarEnabled = prefs.isScrollToolbarEnabled,
             totalAdsBlocked = prefs.totalAdsBlocked,
             readerFontSizeSp = prefs.readerFontSizeSp,
-            readerTheme = prefs.readerTheme
+            readerTheme = prefs.readerTheme,
+            themeMode = prefs.themeMode,
+            isNightLightEnabled = prefs.isNightLightEnabled,
+            nightLightIntensity = prefs.nightLightIntensity,
+            pageZoomPercent = prefs.pageZoomPercent,
+            systemStatus = SystemStatusHelper.capture(appContext)
         )
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
@@ -238,6 +251,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         context = appContext,
         isAdBlockEnabledProvider = { _uiState.value.isAdBlockEnabled },
         isDarkWebEnabledProvider = { _uiState.value.isDarkWebEnabled },
+        pageZoomPercentProvider = { _uiState.value.pageZoomPercent },
         callbacks = webViewCallbacks
     )
 
@@ -696,6 +710,58 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         showMessage(if (next) "Đã bật Chế độ nền tối cho trang web" else "Đã tắt Chế độ nền tối cho trang web")
     }
 
+    fun cycleThemeMode() {
+        val next = when (_uiState.value.themeMode) {
+            ChromeOsThemeMode.SYSTEM -> ChromeOsThemeMode.LIGHT
+            ChromeOsThemeMode.LIGHT -> ChromeOsThemeMode.DARK
+            ChromeOsThemeMode.DARK -> ChromeOsThemeMode.SYSTEM
+        }
+        setThemeMode(next)
+    }
+
+    fun setThemeMode(mode: ChromeOsThemeMode) {
+        prefs.themeMode = mode
+        _uiState.update { it.copy(themeMode = mode) }
+        val label = when (mode) {
+            ChromeOsThemeMode.SYSTEM -> "Giao diện: Theo hệ thống"
+            ChromeOsThemeMode.LIGHT -> "Giao diện: Nền sáng ChromeOS"
+            ChromeOsThemeMode.DARK -> "Giao diện: Nền tối ChromeOS"
+        }
+        showMessage(label)
+    }
+
+    fun toggleNightLight() {
+        val next = !_uiState.value.isNightLightEnabled
+        prefs.isNightLightEnabled = next
+        _uiState.update { it.copy(isNightLightEnabled = next) }
+        showMessage(if (next) "Đã bật Ánh sáng ban đêm" else "Đã tắt Ánh sáng ban đêm")
+    }
+
+    fun setNightLightIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.1f, 0.7f)
+        prefs.nightLightIntensity = clamped
+        _uiState.update { it.copy(nightLightIntensity = clamped) }
+    }
+
+    fun adjustPageZoom(delta: Int) {
+        val next = (_uiState.value.pageZoomPercent + delta).coerceIn(75, 150)
+        prefs.pageZoomPercent = next
+        _uiState.update { it.copy(pageZoomPercent = next) }
+        webViewPool.applyPageZoomToAll(next)
+    }
+
+    fun resetPageZoom() {
+        prefs.pageZoomPercent = 100
+        _uiState.update { it.copy(pageZoomPercent = 100) }
+        webViewPool.applyPageZoomToAll(100)
+        showMessage("Đã đặt lại thu phóng 100%")
+    }
+
+    fun refreshSystemStatus() {
+        val snapshot = SystemStatusHelper.capture(appContext)
+        _uiState.update { it.copy(systemStatus = snapshot) }
+    }
+
     fun openFindInPage() {
         val tab = _uiState.value.activeTab
         if (tab.isHome || tab.url.isBlank()) {
@@ -934,6 +1000,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppResumed() {
+        refreshSystemStatus()
         val active = _uiState.value.activeTab
         if (!active.isHome) {
             webViewPool.resumeTab(active.id)

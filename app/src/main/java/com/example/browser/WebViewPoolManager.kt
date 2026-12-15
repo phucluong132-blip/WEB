@@ -50,6 +50,7 @@ class WebViewPoolManager(
     private val context: Context,
     private val isAdBlockEnabledProvider: () -> Boolean,
     private val isDarkWebEnabledProvider: () -> Boolean,
+    private val pageZoomPercentProvider: () -> Int = { 100 },
     private val callbacks: WebViewEventCallbacks
 ) {
     private val maxPooledViews: Int = run {
@@ -90,6 +91,7 @@ class WebViewPoolManager(
         if (existing != null) {
             applyDesktopModeIfNeeded(existing, tab.id, tab.isDesktopMode)
             updateCacheMode(existing, tab.isIncognito)
+            existing.settings.textZoom = pageZoomPercentProvider().coerceIn(75, 150)
             return existing
         }
 
@@ -195,6 +197,13 @@ class WebViewPoolManager(
         }
     }
 
+    fun applyPageZoomToAll(zoomPercent: Int) {
+        val clamped = zoomPercent.coerceIn(75, 150)
+        pool.values.forEach { webView ->
+            webView.settings.textZoom = clamped
+        }
+    }
+
     private fun applyDarkWeb(webView: WebView, enabled: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { webView.settings.isAlgorithmicDarkeningAllowed = enabled }
@@ -262,6 +271,8 @@ class WebViewPoolManager(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             settings.offscreenPreRaster = false // Save RAM on low-end devices
         }
+
+        settings.textZoom = pageZoomPercentProvider().coerceIn(75, 150)
 
         updateCacheMode(webView, tab.isIncognito)
         applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)

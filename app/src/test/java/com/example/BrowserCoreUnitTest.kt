@@ -147,5 +147,19 @@ class BrowserCoreUnitTest {
         assertEquals(VeloWidthTier.EXPANDED, expanded.widthTier)
         assertEquals(5, expanded.speedDialColumns)
         assertTrue(expanded.homeBrandFontSize > narrow.homeBrandFontSize)
+        assertTrue(expanded.showFullTabStrip)
+        assertFalse(narrow.showFullTabStrip)
+        assertTrue(expanded.shelfHeight > narrow.shelfHeight)
+    }
+
+    @Test
+    fun launcherCalculator_evaluatesMathAndRejectsUrls() {
+        assertEquals("100", com.example.browser.LauncherCalculator.evaluate("25 * 4"))
+        assertEquals("7.5", com.example.browser.LauncherCalculator.evaluate("(10 + 5) / 2"))
+        assertEquals("2.5", com.example.browser.LauncherCalculator.evaluate("10÷4"))
+        assertEquals("14", com.example.browser.LauncherCalculator.evaluate("2 + 3 × 4"))
+        assertNull(com.example.browser.LauncherCalculator.evaluate("github.com"))
+        assertNull(com.example.browser.LauncherCalculator.evaluate("2026"))
+        assertNull(com.example.browser.LauncherCalculator.evaluate("10 / 0"))
     }
 }

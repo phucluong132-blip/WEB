@@ -1,12 +1,12 @@
 <resources>
     <string name="app_name">Velo</string>
-    <string name="home_subtitle">Siêu nhẹ • Nhanh • Riêng tư</string>
+    <string name="home_subtitle">Velo OS • Không gian web tối giản</string>
     <string name="search_hint">Tìm kiếm hoặc nhập địa chỉ web</string>
     <string name="incognito_banner">Chế độ Ẩn danh đang bật</string>
     <string name="incognito_description">Lịch sử, cookie và dữ liệu biểu mẫu sẽ không được lưu sau khi đóng tab.</string>
-    <string name="speed_dial_title">Truy cập nhanh</string>
+    <string name="speed_dial_title">Ứng dụng web &amp; Lối tắt</string>
     <string name="add_shortcut">Thêm</string>
-    <string name="tabs_title">Quản lý Tab</string>
+    <string name="tabs_title">Tổng quan &amp; Bàn làm việc</string>
     <string name="close_all_tabs">Đóng tất cả</string>
     <string name="new_tab">Tab mới</string>
     <string name="new_incognito_tab">Tab ẩn danh</string>
@@ -48,4 +48,9 @@
     <string name="incognito_unlock_button">Tiếp tục duyệt ẩn danh</string>
     <string name="incognito_wipe_all_button">Đóng &amp; xóa sạch tab ẩn danh</string>
     <string name="incognito_strip_label">PHIÊN ẨN DANH • ĐANG BẢO VỆ</string>
+    <string name="chromeos_night_light">Ánh sáng ban đêm</string>
+    <string name="chromeos_page_zoom">Thu phóng trang</string>
+    <string name="chromeos_launcher_desc">Trình khởi chạy</string>
+    <string name="chromeos_files_title">Tệp &amp; Tải xuống</string>
+    <string name="chromeos_desk_1">Bàn 1</string>
 </resources>

@@ -92,13 +92,25 @@ val VeloShapes = Shapes(
     extraLarge = RoundedCornerShape(32.dp)
 )
 
+enum class ChromeOsThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
 @Composable
 fun VeloBrowserTheme(
     isIncognito: Boolean = false,
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    themeMode: ChromeOsThemeMode = ChromeOsThemeMode.SYSTEM,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        ChromeOsThemeMode.SYSTEM -> systemDark
+        ChromeOsThemeMode.LIGHT -> false
+        ChromeOsThemeMode.DARK -> true
+    }
     val colorScheme = when {
         isIncognito -> IncognitoColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {

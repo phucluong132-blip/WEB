@@ -3,8 +3,6 @@ package com.example.ui
 import android.app.Application
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -16,10 +14,6 @@ import com.example.BuildConfig
 import com.example.browser.BrowserSheet
 import com.example.browser.BrowserTab
 import com.example.browser.IncognitoCookieIsolator
-import com.example.browser.ReaderArticle
-import com.example.browser.ReaderExtractor
-import com.example.browser.SystemStatusHelper
-import com.example.browser.SystemStatusSnapshot
 import com.example.browser.TabFilter
 import com.example.browser.UrlUtils
 import com.example.browser.WebViewEventCallbacks
@@ -30,7 +24,6 @@ import com.example.data.local.BrowserPreferences
 import com.example.data.local.BrowserRepository
 import com.example.data.local.DownloadEntity
 import com.example.data.local.HistoryEntity
-import com.example.data.local.ReaderThemePreset
 import com.example.data.local.SpeedDialEntity
 import com.example.ui.theme.ChromeOsThemeMode
 import com.example.update.AppUpdater
@@ -51,7 +44,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -60,11 +52,8 @@ data class BrowserUiState(
     val activeTabId: String = tabs.first().id,
     val activeSheet: BrowserSheet = BrowserSheet.NONE,
     val tabFilter: TabFilter = TabFilter.NORMAL,
-    val isToolbarHidden: Boolean = false,
     val isAdBlockEnabled: Boolean = true,
-    val isDarkWebEnabled: Boolean = false,
     val isDataSaverEnabled: Boolean = false,
-    val isScrollToolbarEnabled: Boolean = true,
     val totalAdsBlocked: Long = 0L,
     val isFindInPageVisible: Boolean = false,
     val findQuery: String = "",
@@ -72,10 +61,6 @@ data class BrowserUiState(
     val findTotalMatches: Int = 0,
     val omniboxQuery: String = "",
     val omniboxSuggestions: List<HistoryEntity> = emptyList(),
-    val readerArticle: ReaderArticle? = null,
-    val isReaderLoading: Boolean = false,
-    val readerFontSizeSp: Int = 18,
-    val readerTheme: ReaderThemePreset = ReaderThemePreset.SEPIA,
     val snackbarMessage: String? = null,
     val availableUpdate: UpdateMetadata? = null,
     val showUpdateDialog: Boolean = false,
@@ -85,11 +70,7 @@ data class BrowserUiState(
     val pendingAutoInstallFile: File? = null,
     val showIncognitoSplash: Boolean = false,
     val isIncognitoPrivacyLocked: Boolean = false,
-    val themeMode: ChromeOsThemeMode = ChromeOsThemeMode.SYSTEM,
-    val isNightLightEnabled: Boolean = false,
-    val nightLightIntensity: Float = 0.35f,
-    val pageZoomPercent: Int = 100,
-    val systemStatus: SystemStatusSnapshot = SystemStatusSnapshot()
+    val themeMode: ChromeOsThemeMode = ChromeOsThemeMode.SYSTEM
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -112,17 +93,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             tabs = listOf(initialTab),
             activeTabId = initialTab.id,
             isAdBlockEnabled = prefs.isAdBlockEnabled,
-            isDarkWebEnabled = prefs.isDarkWebEnabled,
             isDataSaverEnabled = prefs.isDataSaverEnabled,
-            isScrollToolbarEnabled = prefs.isScrollToolbarEnabled,
             totalAdsBlocked = prefs.totalAdsBlocked,
-            readerFontSizeSp = prefs.readerFontSizeSp,
-            readerTheme = prefs.readerTheme,
-            themeMode = prefs.themeMode,
-            isNightLightEnabled = prefs.isNightLightEnabled,
-            nightLightIntensity = prefs.nightLightIntensity,
-            pageZoomPercent = prefs.pageZoomPercent,
-            systemStatus = SystemStatusHelper.capture(appContext)
+            themeMode = prefs.themeMode
         )
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
@@ -161,7 +134,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     progress = 10
                 )
             }
-            _uiState.update { it.copy(isToolbarHidden = false) }
         }
 
         override fun onPageFinished(
@@ -211,19 +183,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(totalAdsBlocked = newTotal) }
         }
 
-        override fun onScrollDirectionChanged(tabId: String, hideToolbar: Boolean) {
-            val state = _uiState.value
-            if (tabId != state.activeTabId) return
-            if (!state.isScrollToolbarEnabled || state.activeTab.isHome) return
-            if (state.isToolbarHidden != hideToolbar) {
-                _uiState.update { it.copy(isToolbarHidden = hideToolbar) }
+        override fun onRendererCrashed(tabId: String, recoveryUrl: String) {
+            var recoveredTab: BrowserTab? = null
+            updateTab(tabId) { current ->
+                val updated = current.copy(
+                    url = recoveryUrl.ifBlank { current.url },
+                    isLoading = !current.isHome,
+                    progress = if (current.isHome) 0 else 15,
+                    renderGeneration = current.renderGeneration + 1
+                )
+                recoveredTab = updated
+                updated
             }
-        }
-
-        override fun onRendererCrashed(tabId: String) {
-            updateTab(tabId) { it.copy(isLoading = false, progress = 100) }
-            if (tabId == _uiState.value.activeTabId) {
-                showMessage("Đã giải phóng bộ nhớ WebView, nhấn tải lại để tiếp tục")
+            val target = recoveredTab
+            if (target != null && !target.isHome) {
+                webViewPool.recoverAfterRendererGone(target, recoveryUrl)
             }
         }
 
@@ -261,12 +235,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    val webViewPool = WebViewPoolManager(
+    val webViewPool: WebViewPoolManager = WebViewPoolManager(
         context = appContext,
         isAdBlockEnabledProvider = { _uiState.value.isAdBlockEnabled },
-        isDarkWebEnabledProvider = { _uiState.value.isDarkWebEnabled },
         isDataSaverEnabledProvider = { _uiState.value.isDataSaverEnabled },
-        pageZoomPercentProvider = { _uiState.value.pageZoomPercent },
         callbacks = webViewCallbacks
     )
 
@@ -294,7 +266,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             @Suppress("UnspecifiedRegisterReceiverFlag")
             appContext.registerReceiver(downloadCompleteReceiver, filter)
         }
-        // One-time silent background version check at startup
         checkForUpdates(isManual = false)
     }
 
@@ -319,7 +290,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 activeSheet = BrowserSheet.NONE,
-                isToolbarHidden = false,
                 omniboxQuery = "",
                 isFindInPageVisible = false,
                 findQuery = "",
@@ -347,7 +317,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         _uiState.update {
             it.copy(
-                isToolbarHidden = false,
                 activeSheet = BrowserSheet.NONE,
                 isFindInPageVisible = false,
                 findQuery = "",
@@ -379,27 +348,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun goForward() {
-        val tab = _uiState.value.activeTab
-        if (tab.isHome) {
-            val webView = webViewPool.getExisting(tab.id)
-            if (webView != null && !webView.url.isNullOrBlank()) {
-                updateTab(tab.id) {
-                    it.copy(
-                        isHome = false,
-                        url = webView.url.orEmpty(),
-                        title = webView.title ?: UrlUtils.extractDisplayDomain(webView.url.orEmpty())
-                    )
-                }
-            }
-            return
-        }
-        val webView = webViewPool.getExisting(tab.id)
-        if (webView != null && webView.canGoForward()) {
-            webView.goForward()
-        }
-    }
-
     fun reloadOrStop() {
         val tab = _uiState.value.activeTab
         if (tab.isHome) return
@@ -419,10 +367,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } else {
             webViewPool.clearCacheAndReload(tab.id)
         }
-    }
-
-    fun clearAllWebViewCache() {
-        webViewPool.clearAllCache()
     }
 
     fun openNewTab(isIncognito: Boolean = false, initialUrl: String? = null) {
@@ -446,7 +390,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabId = newTab.id,
                 activeSheet = BrowserSheet.NONE,
                 tabFilter = if (isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
-                isToolbarHidden = false,
                 isFindInPageVisible = false,
                 findQuery = "",
                 findActiveMatchIndex = 0,
@@ -475,7 +418,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabId = tabId,
                 activeSheet = BrowserSheet.NONE,
                 tabFilter = if (target.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
-                isToolbarHidden = false,
                 isFindInPageVisible = false,
                 findQuery = "",
                 findActiveMatchIndex = 0,
@@ -504,8 +446,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update {
                 it.copy(
                     tabs = listOf(freshTab),
-                    activeTabId = freshTab.id,
-                    isToolbarHidden = false
+                    activeTabId = freshTab.id
                 )
             }
         } else {
@@ -527,8 +468,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     tabs = remaining,
                     activeTabId = nextActive,
-                    tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
-                    isToolbarHidden = false
+                    tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL
                 )
             }
             webViewPool.pauseInactiveExcept(nextActive)
@@ -548,11 +488,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     tabs = listOf(freshTab),
                     activeTabId = freshTab.id,
                     activeSheet = BrowserSheet.NONE,
-                    tabFilter = TabFilter.NORMAL,
-                    isToolbarHidden = false
+                    tabFilter = TabFilter.NORMAL
                 )
             }
-            showMessage("Đã đóng $count tab và giải phóng RAM")
+            showMessage("Đã đóng $count tab")
         } else {
             val toClose = currentTabs.filter { it.isIncognito == incognitoOnly }
             val toKeep = currentTabs.filter { it.isIncognito != incognitoOnly }
@@ -578,8 +517,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         tabs = listOf(freshTab),
                         activeTabId = freshTab.id,
                         activeSheet = BrowserSheet.NONE,
-                        tabFilter = TabFilter.NORMAL,
-                        isToolbarHidden = false
+                        tabFilter = TabFilter.NORMAL
                     )
                 }
             } else {
@@ -593,24 +531,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         tabs = toKeep,
                         activeTabId = nextActive,
-                        tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
-                        isToolbarHidden = false
+                        tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL
                     )
                 }
                 webViewPool.pauseInactiveExcept(nextActive)
             }
             if (incognitoOnly) {
-                showMessage("Đã xóa sạch ${toClose.size} tab ẩn danh & dữ liệu phiên")
+                showMessage("Đã đóng & xóa ${toClose.size} tab ẩn danh")
             } else {
                 showMessage("Đã đóng ${toClose.size} tab")
             }
         }
     }
 
-    /**
-     * Quick bottom-bar wipe action: closes every Incognito tab, wipes cookies/cache/storage,
-     * restores Normal cookies, and returns immediately to Normal mode.
-     */
     fun wipeAllIncognitoTabs() {
         val incognitoTabs = _uiState.value.tabs.filter { it.isIncognito }
         if (incognitoTabs.isEmpty()) {
@@ -618,22 +551,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         closeAllTabs(incognitoOnly = true)
-    }
-
-    /**
-     * One-tap Incognito toggle: switches immediately between Normal and Incognito workspace.
-     */
-    fun toggleIncognitoOneTap() {
-        val state = _uiState.value
-        val goingIncognito = !state.activeTab.isIncognito
-        val existingTarget = state.tabs.lastOrNull { it.isIncognito == goingIncognito }
-        if (existingTarget != null) {
-            selectTab(existingTarget.id)
-            showMessage(if (goingIncognito) "Đã chuyển sang chế độ Ẩn danh" else "Đã quay lại chế độ thường")
-        } else {
-            openNewTab(isIncognito = goingIncognito)
-            showMessage(if (goingIncognito) "Đã mở tab Ẩn danh mới" else "Đã mở tab thường mới")
-        }
     }
 
     fun dismissIncognitoSplash() {
@@ -658,7 +575,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             splashDismissJob?.cancel()
             _uiState.update { it.copy(showIncognitoSplash = true) }
             splashDismissJob = viewModelScope.launch {
-                delay(950L)
+                delay(900L)
                 _uiState.update { it.copy(showIncognitoSplash = false) }
             }
         }
@@ -690,8 +607,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeSheet = sheet,
                 omniboxQuery = initialQuery,
                 omniboxSuggestions = emptyList(),
-                tabFilter = filter,
-                isToolbarHidden = false
+                tabFilter = filter
             )
         }
     }
@@ -712,18 +628,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleDesktopMode() {
-        val tab = _uiState.value.activeTab
-        val nextDesktop = !tab.isDesktopMode
-        updateTab(tab.id) { it.copy(isDesktopMode = nextDesktop) }
-        if (!tab.isHome && tab.url.isNotBlank()) {
-            val webView = webViewPool.getOrCreateWebView(tab.copy(isDesktopMode = nextDesktop))
-            webView.reload()
-        }
-        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE) }
-        showMessage(if (nextDesktop) "Đã bật giao diện Máy tính" else "Đã bật giao diện Di động")
-    }
-
     fun toggleAdBlock() {
         val next = !_uiState.value.isAdBlockEnabled
         prefs.isAdBlockEnabled = next
@@ -739,71 +643,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         webViewPool.applyDataSaverToAll(next)
         showMessage(
             if (next) {
-                "Đã bật Tiết kiệm dữ liệu (chặn tải ảnh)"
+                "Đã bật Tiết kiệm 4G (chặn tải ảnh)"
             } else {
-                "Đã tắt Tiết kiệm dữ liệu (hiển thị ảnh)"
+                "Đã tắt Tiết kiệm 4G (hiển thị ảnh)"
             }
         )
-    }
-
-    fun toggleDarkWeb() {
-        val next = !_uiState.value.isDarkWebEnabled
-        prefs.isDarkWebEnabled = next
-        _uiState.update { it.copy(isDarkWebEnabled = next, activeSheet = BrowserSheet.NONE) }
-        webViewPool.applyDarkWebToAll(next)
-        showMessage(if (next) "Đã bật Chế độ nền tối cho trang web" else "Đã tắt Chế độ nền tối cho trang web")
-    }
-
-    fun cycleThemeMode() {
-        val next = when (_uiState.value.themeMode) {
-            ChromeOsThemeMode.SYSTEM -> ChromeOsThemeMode.LIGHT
-            ChromeOsThemeMode.LIGHT -> ChromeOsThemeMode.DARK
-            ChromeOsThemeMode.DARK -> ChromeOsThemeMode.SYSTEM
-        }
-        setThemeMode(next)
     }
 
     fun setThemeMode(mode: ChromeOsThemeMode) {
         prefs.themeMode = mode
         _uiState.update { it.copy(themeMode = mode) }
-        val label = when (mode) {
-            ChromeOsThemeMode.SYSTEM -> "Giao diện: Theo hệ thống"
-            ChromeOsThemeMode.LIGHT -> "Giao diện: Nền sáng ChromeOS"
-            ChromeOsThemeMode.DARK -> "Giao diện: Nền tối ChromeOS"
-        }
-        showMessage(label)
-    }
-
-    fun toggleNightLight() {
-        val next = !_uiState.value.isNightLightEnabled
-        prefs.isNightLightEnabled = next
-        _uiState.update { it.copy(isNightLightEnabled = next) }
-        showMessage(if (next) "Đã bật Ánh sáng ban đêm" else "Đã tắt Ánh sáng ban đêm")
-    }
-
-    fun setNightLightIntensity(intensity: Float) {
-        val clamped = intensity.coerceIn(0.1f, 0.7f)
-        prefs.nightLightIntensity = clamped
-        _uiState.update { it.copy(nightLightIntensity = clamped) }
-    }
-
-    fun adjustPageZoom(delta: Int) {
-        val next = (_uiState.value.pageZoomPercent + delta).coerceIn(75, 150)
-        prefs.pageZoomPercent = next
-        _uiState.update { it.copy(pageZoomPercent = next) }
-        webViewPool.applyPageZoomToAll(next)
-    }
-
-    fun resetPageZoom() {
-        prefs.pageZoomPercent = 100
-        _uiState.update { it.copy(pageZoomPercent = 100) }
-        webViewPool.applyPageZoomToAll(100)
-        showMessage("Đã đặt lại thu phóng 100%")
-    }
-
-    fun refreshSystemStatus() {
-        val snapshot = SystemStatusHelper.capture(appContext)
-        _uiState.update { it.copy(systemStatus = snapshot) }
     }
 
     fun openFindInPage() {
@@ -848,50 +697,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleScrollToolbar() {
-        val next = !_uiState.value.isScrollToolbarEnabled
-        prefs.isScrollToolbarEnabled = next
-        _uiState.update { it.copy(isScrollToolbarEnabled = next, isToolbarHidden = false) }
-    }
-
-    fun revealToolbar() {
-        _uiState.update { it.copy(isToolbarHidden = false) }
-    }
-
-    fun openReaderMode() {
-        val tab = _uiState.value.activeTab
-        if (tab.isHome || tab.url.isBlank()) {
-            showMessage("Hãy mở một bài viết để sử dụng Chế độ Đọc sách")
-            return
-        }
-        val webView = webViewPool.getExisting(tab.id)
-        if (webView == null) {
-            showMessage("Trang chưa sẵn sàng để đọc")
-            return
-        }
-        _uiState.update { it.copy(activeSheet = BrowserSheet.READER, isReaderLoading = true, readerArticle = null) }
-        webView.evaluateJavascript(ReaderExtractor.EXTRACT_ARTICLE_JS) { rawResult ->
-            val article = ReaderExtractor.parseExtractedJson(rawResult)
-            _uiState.update {
-                it.copy(
-                    isReaderLoading = false,
-                    readerArticle = article
-                )
-            }
-        }
-    }
-
-    fun adjustReaderFontSize(delta: Int) {
-        val next = (_uiState.value.readerFontSizeSp + delta).coerceIn(14, 28)
-        prefs.readerFontSizeSp = next
-        _uiState.update { it.copy(readerFontSizeSp = next) }
-    }
-
-    fun setReaderTheme(preset: ReaderThemePreset) {
-        prefs.readerTheme = preset
-        _uiState.update { it.copy(readerTheme = preset) }
-    }
-
     fun toggleBookmarkForCurrentPage() {
         val tab = _uiState.value.activeTab
         if (tab.isHome || tab.url.isBlank()) return
@@ -921,12 +726,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveSpeedDial(title.trim(), resolvedUrl, accentHex, existingId)
         }
-        showMessage(if (existingId == null) "Đã thêm phím tắt" else "Đã cập nhật phím tắt")
+        showMessage(if (existingId == null) "Đã thêm trang yêu thích" else "Đã cập nhật trang yêu thích")
     }
 
     fun deleteSpeedDial(id: Long) {
         viewModelScope.launch(Dispatchers.IO) { repository.deleteSpeedDial(id) }
-        showMessage("Đã xóa phím tắt")
+        showMessage("Đã xóa trang yêu thích")
     }
 
     fun startDownload(
@@ -953,7 +758,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         val (sysId, fileName) = enqueued
         if (isIncognito) {
-            showMessage("Đang tải tệp ẩn danh (ẩn khỏi lịch sử chung): $fileName")
+            showMessage("Đang tải tệp ẩn danh: $fileName")
         } else {
             viewModelScope.launch(Dispatchers.IO) {
                 repository.addDownload(
@@ -995,28 +800,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun copyCurrentUrl() {
-        val url = _uiState.value.activeTab.url
-        if (url.isBlank()) return
-        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("URL", url))
-        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE) }
-        showMessage("Đã sao chép liên kết")
-    }
-
-    fun createShareIntent(): Intent? {
-        val tab = _uiState.value.activeTab
-        if (tab.isHome || tab.url.isBlank()) return null
-        return Intent.createChooser(
-            Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, tab.title)
-                putExtra(Intent.EXTRA_TEXT, tab.url)
-            },
-            "Chia sẻ trang"
-        )
-    }
-
     fun showMessage(message: String) {
         _uiState.update { it.copy(snackbarMessage = message) }
     }
@@ -1026,7 +809,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppPaused() {
-        webViewPool.pauseAll()
+        webViewPool.saveStatesAndPauseAll()
         lockIfInIncognitoContext()
     }
 
@@ -1044,10 +827,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppResumed() {
-        refreshSystemStatus()
         val active = _uiState.value.activeTab
-        if (!active.isHome) {
-            webViewPool.resumeTab(active.id)
+        val recreated = webViewPool.resumeActiveTab(active)
+        if (recreated) {
+            updateTab(active.id) {
+                it.copy(renderGeneration = it.renderGeneration + 1)
+            }
         }
     }
 
@@ -1088,13 +873,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 UpdateCheckResult.UpToDate -> {
+                    val msg = "Bạn đang sử dụng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})"
                     _uiState.update {
                         it.copy(
                             isCheckingUpdate = false,
                             availableUpdate = null,
-                            updateStatusMessage = if (isManual) {
-                                "Bạn đang sử dụng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})"
-                            } else null
+                            updateStatusMessage = if (isManual) msg else null,
+                            snackbarMessage = if (isManual) msg else it.snackbarMessage
                         )
                     }
                 }
@@ -1102,7 +887,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             isCheckingUpdate = false,
-                            updateStatusMessage = if (isManual) result.message else null
+                            updateStatusMessage = if (isManual) result.message else null,
+                            snackbarMessage = if (isManual) result.message else it.snackbarMessage
                         )
                     }
                 }

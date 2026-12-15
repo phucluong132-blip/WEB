@@ -1,11 +1,10 @@
 package com.example
 
+import androidx.compose.ui.unit.dp
 import com.example.browser.AdBlocker
 import com.example.browser.IncognitoCookieIsolator
-import com.example.browser.ReaderExtractor
 import com.example.browser.UrlUtils
 import com.example.browser.WebViewPoolManager
-import androidx.compose.ui.unit.dp
 import com.example.ui.theme.VeloWidthTier
 import com.example.ui.theme.computeResponsiveMetrics
 import com.example.update.AppUpdater
@@ -46,15 +45,6 @@ class BrowserCoreUnitTest {
         val searchUrl = UrlUtils.resolveInputToUrl("trình duyệt android nhẹ")
         assertTrue(searchUrl.startsWith("https://www.google.com/search?q="))
         assertEquals("wikipedia.org", UrlUtils.extractDisplayDomain("https://www.wikipedia.org/wiki/Main_Page"))
-    }
-
-    @Test
-    fun readerExtractor_parsesArticleJsonSafely() {
-        val raw = "\"{\\\"title\\\":\\\"Velo Browser\\\",\\\"byline\\\":\\\"Tech\\\",\\\"url\\\":\\\"https://example.com\\\",\\\"paragraphs\\\":[\\\"First paragraph with enough words.\\\",\\\"## Heading Two\\\"]}\""
-        val article = ReaderExtractor.parseExtractedJson(raw)
-        assertNotNull(article)
-        assertEquals("Velo Browser", article?.title)
-        assertEquals(2, article?.paragraphs?.size)
     }
 
     @Test
@@ -153,20 +143,10 @@ class BrowserCoreUnitTest {
     }
 
     @Test
-    fun launcherCalculator_evaluatesMathAndRejectsUrls() {
-        assertEquals("100", com.example.browser.LauncherCalculator.evaluate("25 * 4"))
-        assertEquals("7.5", com.example.browser.LauncherCalculator.evaluate("(10 + 5) / 2"))
-        assertEquals("2.5", com.example.browser.LauncherCalculator.evaluate("10÷4"))
-        assertEquals("14", com.example.browser.LauncherCalculator.evaluate("2 + 3 × 4"))
-        assertNull(com.example.browser.LauncherCalculator.evaluate("github.com"))
-        assertNull(com.example.browser.LauncherCalculator.evaluate("2026"))
-        assertNull(com.example.browser.LauncherCalculator.evaluate("10 / 0"))
-    }
-
-    @Test
     fun adBlocker_detectsPopupsAndDownloadableUrlsSafely() {
         assertTrue(AdBlocker.isPopupOrAdRedirect("https://popads.net/go/123", "example.com", isRedirect = true))
         assertTrue(AdBlocker.isPopupOrAdRedirect("https://promo.example.org/popunder?id=9", "news.vn", isRedirect = true))
+        assertFalse(AdBlocker.isPopupOrAdRedirect("https://popads.net/go/123", null, isRedirect = true))
         assertFalse(AdBlocker.isPopupOrAdRedirect("https://challenges.cloudflare.com/turnstile/v0/api.js", "news.vn", isRedirect = true))
         assertFalse(AdBlocker.isPopupOrAdRedirect("https://news.vn/article/123", "news.vn", isRedirect = false))
 

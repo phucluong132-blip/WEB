@@ -5,12 +5,6 @@ import android.content.SharedPreferences
 import com.example.ui.theme.ChromeOsThemeMode
 import kotlinx.coroutines.flow.Flow
 
-enum class ReaderThemePreset {
-    LIGHT,
-    SEPIA,
-    DARK
-}
-
 class BrowserPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("velo_prefs", Context.MODE_PRIVATE)
@@ -19,29 +13,9 @@ class BrowserPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AD_BLOCK, true)
         set(value) = prefs.edit().putBoolean(KEY_AD_BLOCK, value).apply()
 
-    var isScrollToolbarEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SCROLL_TOOLBAR, true)
-        set(value) = prefs.edit().putBoolean(KEY_SCROLL_TOOLBAR, value).apply()
-
     var totalAdsBlocked: Long
         get() = prefs.getLong(KEY_ADS_BLOCKED_TOTAL, 0L)
         set(value) = prefs.edit().putLong(KEY_ADS_BLOCKED_TOTAL, value).apply()
-
-    var readerFontSizeSp: Int
-        get() = prefs.getInt(KEY_READER_FONT_SIZE, 18)
-        set(value) = prefs.edit().putInt(KEY_READER_FONT_SIZE, value.coerceIn(14, 28)).apply()
-
-    var readerTheme: ReaderThemePreset
-        get() {
-            val raw = prefs.getString(KEY_READER_THEME, ReaderThemePreset.SEPIA.name)
-            return runCatching { ReaderThemePreset.valueOf(raw ?: ReaderThemePreset.SEPIA.name) }
-                .getOrDefault(ReaderThemePreset.SEPIA)
-        }
-        set(value) = prefs.edit().putString(KEY_READER_THEME, value.name).apply()
-
-    var isDarkWebEnabled: Boolean
-        get() = prefs.getBoolean(KEY_DARK_WEB, false)
-        set(value) = prefs.edit().putBoolean(KEY_DARK_WEB, value).apply()
 
     var themeMode: ChromeOsThemeMode
         get() {
@@ -51,33 +25,14 @@ class BrowserPreferences(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
 
-    var isNightLightEnabled: Boolean
-        get() = prefs.getBoolean(KEY_NIGHT_LIGHT, false)
-        set(value) = prefs.edit().putBoolean(KEY_NIGHT_LIGHT, value).apply()
-
-    var nightLightIntensity: Float
-        get() = prefs.getFloat(KEY_NIGHT_LIGHT_INTENSITY, 0.35f).coerceIn(0.1f, 0.7f)
-        set(value) = prefs.edit().putFloat(KEY_NIGHT_LIGHT_INTENSITY, value.coerceIn(0.1f, 0.7f)).apply()
-
-    var pageZoomPercent: Int
-        get() = prefs.getInt(KEY_PAGE_ZOOM, 100).coerceIn(75, 150)
-        set(value) = prefs.edit().putInt(KEY_PAGE_ZOOM, value.coerceIn(75, 150)).apply()
-
     var isDataSaverEnabled: Boolean
         get() = prefs.getBoolean(KEY_DATA_SAVER, false)
         set(value) = prefs.edit().putBoolean(KEY_DATA_SAVER, value).apply()
 
     private companion object {
         const val KEY_AD_BLOCK = "ad_block_enabled"
-        const val KEY_SCROLL_TOOLBAR = "scroll_toolbar_enabled"
         const val KEY_ADS_BLOCKED_TOTAL = "ads_blocked_total"
-        const val KEY_READER_FONT_SIZE = "reader_font_size"
-        const val KEY_READER_THEME = "reader_theme"
-        const val KEY_DARK_WEB = "dark_web_enabled"
         const val KEY_THEME_MODE = "chromeos_theme_mode"
-        const val KEY_NIGHT_LIGHT = "chromeos_night_light"
-        const val KEY_NIGHT_LIGHT_INTENSITY = "chromeos_night_light_intensity"
-        const val KEY_PAGE_ZOOM = "chromeos_page_zoom"
         const val KEY_DATA_SAVER = "data_saver_enabled"
     }
 }

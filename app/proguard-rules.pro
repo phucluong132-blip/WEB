@@ -12,10 +12,8 @@
     @androidx.room.* <methods>;
 }
 
-# Preserve UpdateMetadata & ReaderArticle data models
+# Preserve UpdateMetadata data model
 -keep class com.example.update.UpdateMetadata { *; }
--keep class com.example.browser.ReaderArticle { *; }
--keep class com.example.browser.SystemStatusSnapshot { *; }
 
 # Keep FileProvider & AndroidX core startup classes
 -keep class androidx.core.content.FileProvider { *; }

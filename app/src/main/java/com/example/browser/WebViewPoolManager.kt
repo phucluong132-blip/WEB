@@ -33,8 +33,7 @@ interface WebViewEventCallbacks {
     fun onProgressChanged(tabId: String, progress: Int)
     fun onTitleReceived(tabId: String, title: String)
     fun onAdBlocked(tabId: String)
-    fun onScrollDirectionChanged(tabId: String, hideToolbar: Boolean)
-    fun onRendererCrashed(tabId: String)
+    fun onRendererCrashed(tabId: String, recoveryUrl: String)
     fun onFindResults(tabId: String, activeMatchOrdinal: Int, numberOfMatches: Int)
     fun onDownloadRequested(
         tabId: String,
@@ -50,16 +49,14 @@ interface WebViewEventCallbacks {
 }
 
 /**
- * RAM-aware WebView pool that keeps only a small LRU set of active WebViews in memory,
- * enforces a 50MB disk cache ceiling, prevents WebView memory leaks, and safely handles
- * downloads, popups, and external app links (`intent://`, `market://`).
+ * RAM-aware WebView pool that preserves live WebView instances across recompositions,
+ * saves/restores Bundle state across OS backgrounding, auto-recovers from onRenderProcessGone,
+ * enforces a 50MB disk cache limit, and safely handles downloads & external intents.
  */
 class WebViewPoolManager(
     context: Context,
     private val isAdBlockEnabledProvider: () -> Boolean,
-    private val isDarkWebEnabledProvider: () -> Boolean,
     private val isDataSaverEnabledProvider: () -> Boolean = { false },
-    private val pageZoomPercentProvider: () -> Int = { 100 },
     private val callbacks: WebViewEventCallbacks
 ) {
     private val appContext: Context = context.applicationContext
@@ -108,7 +105,16 @@ class WebViewPoolManager(
             updateCacheMode(existing, tab.isIncognito)
             applyDataSaverSettings(existing.settings, isDataSaverEnabledProvider())
             existing.settings.javaScriptCanOpenWindowsAutomatically = !isAdBlockEnabledProvider()
-            existing.settings.textZoom = pageZoomPercentProvider().coerceIn(75, 150)
+            existing.visibility = View.VISIBLE
+            existing.onResume()
+            existing.resumeTimers()
+            if (!tab.isHome && tab.url.isNotBlank() && existing.url.isNullOrBlank()) {
+                val saved = savedStates.remove(tab.id)
+                val restored = saved != null && existing.restoreState(saved) != null
+                if (!restored) {
+                    existing.loadUrl(tab.url)
+                }
+            }
             return existing
         }
 
@@ -116,9 +122,8 @@ class WebViewPoolManager(
         pool[tab.id] = webView
 
         val saved = savedStates.remove(tab.id)
-        if (saved != null) {
-            webView.restoreState(saved)
-        } else if (tab.url.isNotBlank() && !tab.isHome) {
+        val restored = saved != null && webView.restoreState(saved) != null
+        if (!restored && tab.url.isNotBlank() && !tab.isHome) {
             webView.loadUrl(tab.url)
         }
         return webView
@@ -130,6 +135,8 @@ class WebViewPoolManager(
         val webView = getOrCreateWebView(tab)
         updateCacheMode(webView, tab.isIncognito)
         currentHosts[tab.id] = runCatching { Uri.parse(url).host }.getOrNull()
+        webView.onResume()
+        webView.resumeTimers()
         webView.loadUrl(url)
     }
 
@@ -138,6 +145,7 @@ class WebViewPoolManager(
             if (id == activeTabId) {
                 view.onResume()
                 view.resumeTimers()
+                view.invalidate()
             } else {
                 view.onPause()
             }
@@ -149,16 +157,78 @@ class WebViewPoolManager(
         pool[tabId]?.onPause()
     }
 
-    fun pauseAll() {
-        pool.values.forEach { it.onPause() }
+    /**
+     * Saves non-incognito WebView state bundles before pausing when the app moves to background,
+     * so OS process/renderer reclamation never leaves a blank screen on return.
+     */
+    fun saveStatesAndPauseAll() {
+        pool.forEach { (tabId, view) ->
+            if (!incognitoTabIds.contains(tabId) && !view.url.isNullOrBlank() && view.url != "about:blank") {
+                val bundle = Bundle()
+                if (view.saveState(bundle) != null) {
+                    savedStates[tabId] = bundle
+                }
+            }
+            view.onPause()
+        }
     }
 
-    fun resumeTab(tabId: String?) {
-        if (tabId == null) return
-        pool[tabId]?.let {
-            it.onResume()
-            it.resumeTimers()
+    /**
+     * Ensures the active WebView resumes cleanly with timers running and recovers automatically
+     * if its content or renderer was lost while backgrounded.
+     * Returns true if a new WebView instance had to be recreated.
+     */
+    fun resumeActiveTab(tab: BrowserTab): Boolean {
+        if (tab.isHome) {
+            pool.values.firstOrNull()?.resumeTimers()
+            return false
         }
+        val existing = pool[tab.id]
+        if (existing != null) {
+            existing.visibility = View.VISIBLE
+            existing.onResume()
+            existing.resumeTimers()
+            if (tab.url.isNotBlank() && existing.url.isNullOrBlank()) {
+                val saved = savedStates.remove(tab.id)
+                val restored = saved != null && existing.restoreState(saved) != null
+                if (!restored) {
+                    existing.loadUrl(tab.url)
+                }
+            }
+            existing.invalidate()
+            return false
+        }
+
+        if (tab.url.isNotBlank()) {
+            val recreated = getOrCreateWebView(tab)
+            recreated.onResume()
+            recreated.resumeTimers()
+            if (recreated.url.isNullOrBlank()) {
+                recreated.loadUrl(tab.url)
+            } else {
+                recreated.reload()
+            }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Rebuilds a fresh WebView immediately after Android kills the WebView renderer process,
+     * restoring state or reloading the current URL so the screen never remains white.
+     */
+    fun recoverAfterRendererGone(tab: BrowserTab, recoveryUrl: String): WebView {
+        val targetUrl = recoveryUrl.ifBlank { tab.url }
+        val freshView = getOrCreateWebView(tab.copy(url = targetUrl))
+        freshView.visibility = View.VISIBLE
+        freshView.onResume()
+        freshView.resumeTimers()
+        if (!freshView.url.isNullOrBlank()) {
+            freshView.reload()
+        } else if (targetUrl.isNotBlank() && !tab.isHome) {
+            freshView.loadUrl(targetUrl)
+        }
+        return freshView
     }
 
     fun destroyTab(tabId: String, wasIncognito: Boolean, remainingIncognitoCount: Int) {
@@ -210,12 +280,6 @@ class WebViewPoolManager(
         pool[tabId]?.clearMatches()
     }
 
-    fun applyDarkWebToAll(enabled: Boolean) {
-        pool.values.forEach { webView ->
-            applyDarkWeb(webView, enabled)
-        }
-    }
-
     fun applyDataSaverToAll(enabled: Boolean) {
         pool.values.forEach { webView ->
             applyDataSaverSettings(webView.settings, enabled)
@@ -228,16 +292,6 @@ class WebViewPoolManager(
         }
     }
 
-    fun applyPageZoomToAll(zoomPercent: Int) {
-        val clamped = zoomPercent.coerceIn(75, 150)
-        pool.values.forEach { webView ->
-            webView.settings.textZoom = clamped
-        }
-    }
-
-    /**
-     * Clears WebView RAM & disk cache and reloads the active tab.
-     */
     fun clearCacheAndReload(tabId: String) {
         val webView = pool[tabId]
         webView?.clearCache(true)
@@ -246,18 +300,12 @@ class WebViewPoolManager(
         callbacks.onCacheCleared()
     }
 
-    /**
-     * Clears WebView cache across all pooled views and cache directories without reloading.
-     */
     fun clearAllCache() {
         pool.values.forEach { it.clearCache(true) }
         clearDiskCacheFilesAsync(appContext)
         callbacks.onCacheCleared()
     }
 
-    /**
-     * Automatically keeps WebView HTTP/Code cache under 50MB, throttled to avoid excess disk I/O.
-     */
     fun enforceCacheLimitIfNeeded(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastCacheCheckMs < CACHE_CHECK_INTERVAL_MS) return
@@ -272,14 +320,6 @@ class WebViewPoolManager(
         settings.blockNetworkImage = enabled
     }
 
-    private fun applyDarkWeb(webView: WebView, enabled: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { webView.settings.isAlgorithmicDarkeningAllowed = enabled }
-        }
-        val script = if (enabled) DARK_WEB_ENABLE_JS else DARK_WEB_DISABLE_JS
-        webView.evaluateJavascript(script, null)
-    }
-
     private fun clearIncognitoFootprint() {
         runCatching {
             CookieManager.getInstance().removeSessionCookies(null)
@@ -292,7 +332,6 @@ class WebViewPoolManager(
         webView.stopLoading()
         webView.onPause()
         webView.setFindListener(null)
-        webView.setOnScrollChangeListener(null)
         webView.setDownloadListener(null)
         webView.webChromeClient = null
         webView.webViewClient = WebViewClient()
@@ -312,7 +351,6 @@ class WebViewPoolManager(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            // Enable hardware acceleration for smooth scrolling on all devices
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             isScrollbarFadingEnabled = true
             scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
@@ -339,42 +377,14 @@ class WebViewPoolManager(
             settings.safeBrowsingEnabled = true
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            settings.offscreenPreRaster = false // Save RAM on low-end devices
+            settings.offscreenPreRaster = false
         }
-
-        settings.textZoom = pageZoomPercentProvider().coerceIn(75, 150)
 
         updateCacheMode(webView, tab.isIncognito)
         applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)
 
         CookieManager.getInstance().setAcceptCookie(true)
-        // Third-party cookies are required by embedded reCAPTCHA, Cloudflare Turnstile, and hCaptcha iframes.
-        // Incognito sessions remain isolated and wiped by IncognitoCookieIsolator on exit.
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-
-        var lastScrollY = 0
-        var accumulatedDelta = 0
-        webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            val dy = scrollY - oldScrollY
-            if (scrollY <= 12) {
-                accumulatedDelta = 0
-                callbacks.onScrollDirectionChanged(tab.id, false)
-            } else {
-                accumulatedDelta = if ((dy > 0 && accumulatedDelta < 0) || (dy < 0 && accumulatedDelta > 0)) {
-                    dy
-                } else {
-                    accumulatedDelta + dy
-                }
-                if (accumulatedDelta > 42 && scrollY > lastScrollY) {
-                    callbacks.onScrollDirectionChanged(tab.id, true)
-                    accumulatedDelta = 0
-                } else if (accumulatedDelta < -36) {
-                    callbacks.onScrollDirectionChanged(tab.id, false)
-                    accumulatedDelta = 0
-                }
-            }
-            lastScrollY = scrollY
-        }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -393,7 +403,6 @@ class WebViewPoolManager(
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                // Block automatic/scripted popups when AdBlock is enabled
                 if (!isUserGesture && isAdBlockEnabledProvider()) {
                     callbacks.onAdBlocked(tab.id)
                     return false
@@ -401,19 +410,15 @@ class WebViewPoolManager(
 
                 val hitExtra = view?.hitTestResult?.extra?.trim()
                 if (!hitExtra.isNullOrBlank()) {
-                    val handled = handlePopupTargetUrl(
-                        tab = tab,
-                        targetUrl = hitExtra,
-                        parentView = view
-                    )
-                    if (handled) return false
+                    if (handlePopupTargetUrl(tab = tab, targetUrl = hitExtra, parentView = view)) {
+                        return false
+                    }
                 }
 
                 if (!isUserGesture || resultMsg == null) {
                     return false
                 }
 
-                // Safely resolve user-tapped target="_blank" / JS window.open URL via disposable WebView
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                 val tempWebView = WebView(appContext)
                 val cleanupRunnable = Runnable {
@@ -512,7 +517,9 @@ class WebViewPoolManager(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString() ?: return null
-                if (isAdBlockEnabledProvider() && !request.isForMainFrame) {
+                // Never block main-frame document requests to prevent blank white screens
+                if (request.isForMainFrame) return null
+                if (isAdBlockEnabledProvider()) {
                     val mainHost = currentHosts[tab.id]
                     if (AdBlocker.isBlocked(reqUrl, mainHost)) {
                         callbacks.onAdBlocked(tab.id)
@@ -533,12 +540,15 @@ class WebViewPoolManager(
                 val safeUrl = url ?: view?.url.orEmpty()
                 if (safeUrl == "about:blank") return
                 runCatching { CookieManager.getInstance().flush() }
+                if (!tab.isIncognito && view != null) {
+                    val snapshot = Bundle()
+                    if (view.saveState(snapshot) != null) {
+                        savedStates[tab.id] = snapshot
+                    }
+                }
                 val title = view?.title?.takeIf { it.isNotBlank() } ?: UrlUtils.extractDisplayDomain(safeUrl)
                 if (isAdBlockEnabledProvider()) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_CLEANUP_JS, null)
-                }
-                if (view != null && isDarkWebEnabledProvider()) {
-                    applyDarkWeb(view, true)
                 }
                 enforceCacheLimitIfNeeded(force = false)
                 callbacks.onPageFinished(
@@ -554,12 +564,11 @@ class WebViewPoolManager(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
-                // Prevent whole-app crash if OS kills WebView renderer on low-RAM devices
-                savedStates.remove(tab.id)
+                val recoveryUrl = view?.url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: tab.url
                 pool.remove(tab.id)?.let { deadView ->
                     detachAndDestroy(deadView, clearCache = tab.isIncognito)
                 }
-                callbacks.onRendererCrashed(tab.id)
+                callbacks.onRendererCrashed(tab.id, recoveryUrl)
                 return true
             }
         }
@@ -749,37 +758,6 @@ class WebViewPoolManager(
     companion object {
         const val MAX_WEBVIEW_CACHE_BYTES: Long = 50L * 1024L * 1024L
         private const val CACHE_CHECK_INTERVAL_MS: Long = 3L * 60L * 1000L
-
-        private const val DARK_WEB_ENABLE_JS = """
-            (function() {
-                try {
-                    var existing = document.getElementById('velo-dark-web-style');
-                    if (existing) existing.remove();
-                    var bg = window.getComputedStyle(document.body || document.documentElement).backgroundColor;
-                    var isAlreadyDark = false;
-                    var m = bg && bg.match(/\d+/g);
-                    if (m && m.length >= 3) {
-                        var alpha = m.length >= 4 ? parseFloat(m[3]) : 1;
-                        var lum = (0.299 * (+m[0]) + 0.587 * (+m[1]) + 0.114 * (+m[2])) / 255;
-                        if (alpha > 0.2 && lum < 0.32) isAlreadyDark = true;
-                    }
-                    if (isAlreadyDark) return;
-                    var style = document.createElement('style');
-                    style.id = 'velo-dark-web-style';
-                    style.textContent = 'html { filter: invert(0.91) hue-rotate(180deg) !important; background-color: #121316 !important; } img, video, picture, canvas, svg, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }';
-                    (document.head || document.documentElement).appendChild(style);
-                } catch (e) {}
-            })();
-        """
-
-        private const val DARK_WEB_DISABLE_JS = """
-            (function() {
-                try {
-                    var existing = document.getElementById('velo-dark-web-style');
-                    if (existing) existing.remove();
-                } catch (e) {}
-            })();
-        """
 
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

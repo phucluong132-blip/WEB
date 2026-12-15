@@ -1,11 +1,11 @@
 {
-  "versionCode": 109,
-  "versionName": "1.0.9",
+  "versionCode": 110,
+  "versionName": "1.1.0",
   "changelog": [
-    "Chặn quảng cáo, pop-up tự mở và chuyển hướng nhẹ hơn",
-    "Chế độ Tiết kiệm 4G chặn tải ảnh & tự giới hạn cache tối đa 50MB",
-    "Tải thông minh .apk/.zip/.pdf và xử lý an toàn link intent://, market://",
-    "Tối ưu dung lượng APK, giảm hiệu ứng nặng và giữ cố định chữ ký số"
+    "Sửa triệt để lỗi màn hình trắng WebView khi thoát app ra và quay lại",
+    "Giao diện trình duyệt di động tối giản với thanh công cụ 5 nút dưới đáy",
+    "Menu cài đặt nhanh gọn nhẹ cho thao tác một tay",
+    "Giữ nguyên chữ ký số cố định giúp cập nhật cài đè mượt mà"
   ],
   "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
 }

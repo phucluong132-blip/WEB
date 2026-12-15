@@ -13,15 +13,8 @@ data class BrowserTab(
     val progress: Int = 0,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
-    val blockedAdsCount: Int = 0
-)
-
-data class ReaderArticle(
-    val title: String,
-    val byline: String,
-    val url: String,
-    val paragraphs: List<String>,
-    val wordCount: Int
+    val blockedAdsCount: Int = 0,
+    val renderGeneration: Int = 0
 )
 
 enum class BrowserSheet {
@@ -31,9 +24,7 @@ enum class BrowserSheet {
     MENU,
     BOOKMARKS,
     HISTORY,
-    DOWNLOADS,
-    READER,
-    ABOUT_SETTINGS
+    DOWNLOADS
 }
 
 enum class TabFilter {

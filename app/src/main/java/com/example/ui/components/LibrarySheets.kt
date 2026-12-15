@@ -180,7 +180,7 @@ fun DownloadsScreen(
     val formatter = remember { SimpleDateFormat("HH:mm • dd/MM", Locale.getDefault()) }
 
     LibraryScaffold(
-        title = stringResource(R.string.chromeos_files_title),
+        title = stringResource(R.string.downloads_title),
         onBack = onDismiss,
         searchQuery = search,
         onSearchChange = { search = it },

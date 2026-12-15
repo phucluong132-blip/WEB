@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,7 +63,6 @@ fun FindInPageBar(
         shadowElevation = 2.dp,
         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
         modifier = modifier
-            .statusBarsPadding()
             .padding(horizontal = responsive.screenHorizontalPadding, vertical = 8.dp)
             .fillMaxWidth()
             .widthIn(max = responsive.maxSheetWidth)

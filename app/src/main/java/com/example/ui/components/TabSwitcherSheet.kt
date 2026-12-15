@@ -28,10 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -90,29 +88,19 @@ fun TabSwitcherSheet(
                 .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // ChromeOS Overview Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = responsive.maxSheetWidth)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Workspaces,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.tabs_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.tabs_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
 
                 IconButton(
                     onClick = onDismiss,
@@ -127,56 +115,45 @@ fun TabSwitcherSheet(
                 }
             }
 
-            // Virtual Desks Bar: Bàn 1 (Thường) vs Ẩn danh
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = responsive.maxSheetWidth)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = tabFilter == TabFilter.NORMAL,
-                        onClick = { onFilterChange(TabFilter.NORMAL) },
-                        label = { Text("Bàn 1 ($normalCount)") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Public,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("filter_normal_tabs")
-                    )
+                FilterChip(
+                    selected = tabFilter == TabFilter.NORMAL,
+                    onClick = { onFilterChange(TabFilter.NORMAL) },
+                    label = { Text("Thường ($normalCount)") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("filter_normal_tabs")
+                )
 
-                    FilterChip(
-                        selected = tabFilter == TabFilter.INCOGNITO,
-                        onClick = { onFilterChange(TabFilter.INCOGNITO) },
-                        label = { Text("Ẩn danh ($incognitoCount)") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("filter_incognito_tabs")
-                    )
-                }
+                FilterChip(
+                    selected = tabFilter == TabFilter.INCOGNITO,
+                    onClick = { onFilterChange(TabFilter.INCOGNITO) },
+                    label = { Text("Ẩn danh ($incognitoCount)") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("filter_incognito_tabs")
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // ChromeOS Overview Window Grid
             if (visibleTabs.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -190,14 +167,14 @@ fun TabSwitcherSheet(
                             imageVector = if (tabFilter == TabFilter.INCOGNITO) Icons.Rounded.VisibilityOff else Icons.Rounded.Public,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(44.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = if (tabFilter == TabFilter.INCOGNITO) {
-                                "Chưa có cửa sổ ẩn danh nào"
+                                "Chưa có tab ẩn danh nào"
                             } else {
-                                "Không có cửa sổ nào trên Bàn 1"
+                                "Không có tab thường nào"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
@@ -230,7 +207,7 @@ fun TabSwitcherSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(visibleTabs, key = { it.id }) { tab ->
-                        ChromeOsWindowOverviewCard(
+                        MobileTabCard(
                             tab = tab,
                             isActive = tab.id == activeTabId,
                             onSelect = { onSelectTab(tab.id) },
@@ -240,15 +217,15 @@ fun TabSwitcherSheet(
                 }
             }
 
-            // Bottom Overview Action Shelf
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
+                tonalElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = responsive.maxSheetWidth)
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -286,7 +263,11 @@ fun TabSwitcherSheet(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (tabFilter == TabFilter.INCOGNITO) "Cửa sổ ẩn danh" else "Cửa sổ mới"
+                            text = if (tabFilter == TabFilter.INCOGNITO) {
+                                stringResource(R.string.new_incognito_tab)
+                            } else {
+                                stringResource(R.string.new_tab)
+                            }
                         )
                     }
                 }
@@ -296,7 +277,7 @@ fun TabSwitcherSheet(
 }
 
 @Composable
-private fun ChromeOsWindowOverviewCard(
+private fun MobileTabCard(
     tab: BrowserTab,
     isActive: Boolean,
     onSelect: () -> Unit,
@@ -305,33 +286,31 @@ private fun ChromeOsWindowOverviewCard(
     val border = if (isActive) {
         BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
     }
 
     val initial = tab.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "V"
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         } else {
             MaterialTheme.colorScheme.surface
         },
-        tonalElevation = if (isActive) 4.dp else 1.dp,
         border = border,
         modifier = Modifier
             .fillMaxWidth()
-            .height(156.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .height(144.dp)
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onSelect)
             .testTag("tab_card_${tab.id}")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Miniature ChromeOS Window Title Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                     .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -342,7 +321,7 @@ private fun ChromeOsWindowOverviewCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(20.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
@@ -354,18 +333,9 @@ private fun ChromeOsWindowOverviewCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    if (tab.isDesktopMode) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.DesktopWindows,
-                            contentDescription = stringResource(R.string.desktop_site),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (tab.isHome) "Velo OS" else UrlUtils.extractDisplayDomain(tab.url),
+                        text = if (tab.isHome) "Trang chủ" else UrlUtils.extractDisplayDomain(tab.url),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -388,7 +358,7 @@ private fun ChromeOsWindowOverviewCard(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
 
             Column(
                 modifier = Modifier
@@ -413,7 +383,7 @@ private fun ChromeOsWindowOverviewCard(
                     }
                 ) {
                     Text(
-                        text = if (isActive) "Đang mở" else if (tab.isHome) "Màn hình chính" else "Đang chạy nền",
+                        text = if (isActive) "Đang mở" else if (tab.isHome) "Trang chủ" else "Đang chạy nền",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isActive) {
                             MaterialTheme.colorScheme.onPrimaryContainer

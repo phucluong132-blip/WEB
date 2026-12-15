@@ -201,14 +201,16 @@ object AdBlocker {
 
     /**
      * Checks whether a main-frame navigation or pop-up redirect points to a known ad/popunder destination.
+     * Never blocks when currentHost is null (user-initiated navigation from Home/Omnibox).
      */
     fun isPopupOrAdRedirect(url: String, currentHost: String?, isRedirect: Boolean): Boolean {
+        if (currentHost == null) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme != "http" && scheme != "https") return false
 
         val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
-        if (currentHost != null && host == currentHost.lowercase().removePrefix("www.")) {
+        if (host == currentHost.lowercase().removePrefix("www.")) {
             return false
         }
         if (isCaptchaAllowed(host, url)) return false

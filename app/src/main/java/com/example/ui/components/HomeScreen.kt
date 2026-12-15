@@ -33,8 +33,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Nightlight
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -57,6 +65,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -68,22 +77,35 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SpeedDialEntity
+import com.example.ui.theme.ChromeOsThemeMode
 import com.example.ui.theme.LocalVeloResponsive
 import com.example.ui.theme.SpeedDialPalette
 
 @Composable
 fun HomeScreen(
     isIncognito: Boolean,
+    themeMode: ChromeOsThemeMode,
+    isNightLightEnabled: Boolean,
     isAdBlockEnabled: Boolean,
     totalAdsBlocked: Long,
     speedDials: List<SpeedDialEntity>,
+    onOpenLauncher: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSpeedDialClick: (SpeedDialEntity) -> Unit,
     onSaveSpeedDial: (title: String, url: String, accentHex: Long, existingId: Long?) -> Unit,
     onDeleteSpeedDial: (Long) -> Unit,
     onToggleIncognito: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        ChromeOsThemeMode.SYSTEM -> systemDark
+        ChromeOsThemeMode.LIGHT -> false
+        ChromeOsThemeMode.DARK -> true
+    }
     val responsive = LocalVeloResponsive.current
     var editingDial by remember { mutableStateOf<SpeedDialEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -93,7 +115,6 @@ fun HomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Subtle atmospheric backdrop keeping soft neutral base & crisp icon contrast
         if (isIncognito) {
             Box(
                 modifier = Modifier
@@ -102,8 +123,8 @@ fun HomeScreen(
                         Brush.verticalGradient(
                             colors = listOf(
                                 MaterialTheme.colorScheme.background,
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
                             )
                         )
                     )
@@ -116,7 +137,7 @@ fun HomeScreen(
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(if (isDark) 0.16f else 0.24f),
+                    .alpha(if (isDark) 0.22f else 0.34f),
                 contentScale = ContentScale.Crop
             )
         }
@@ -128,7 +149,7 @@ fun HomeScreen(
                 .padding(horizontal = responsive.screenHorizontalPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Compact Status Pills: AdBlock Counter + 1-Tap Incognito Toggle
+            // ChromeOS Top Desktop Status Row: Desk + Shield + Night Light + 1-Tap Incognito
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -137,36 +158,60 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                    border = BorderStroke(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                        )
                     ) {
-                        Icon(
-                            imageVector = if (isAdBlockEnabled) Icons.Rounded.Shield else Icons.Outlined.Shield,
-                            contentDescription = stringResource(R.string.ad_blocker),
-                            tint = if (isAdBlockEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isAdBlockEnabled) "Đã chặn $totalAdsBlocked" else "Chặn QC: Tắt",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isAdBlockEnabled) Icons.Rounded.Shield else Icons.Outlined.Shield,
+                                contentDescription = stringResource(R.string.ad_blocker),
+                                tint = if (isAdBlockEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (isAdBlockEnabled) "Đã chặn $totalAdsBlocked" else "Chặn QC: Tắt",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (isNightLightEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Nightlight,
+                                    contentDescription = stringResource(R.string.chromeos_night_light),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -190,12 +235,12 @@ fun HomeScreen(
                             color = if (isIncognito) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                             } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
                             }
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -206,7 +251,7 @@ fun HomeScreen(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -226,7 +271,7 @@ fun HomeScreen(
             }
 
             if (isIncognito) {
-                // Clean Minimalist Incognito Home (uses single Bottom Omni-bar at bottom)
+                // ChromeOS Stealth Guest / Incognito Workspace
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -237,7 +282,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(26.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         border = BorderStroke(
                             width = 1.dp,
@@ -254,14 +299,14 @@ fun HomeScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 14.dp else 20.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = stringResource(R.string.incognito_banner),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.incognito_description),
                         style = MaterialTheme.typography.bodyMedium,
@@ -270,14 +315,21 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 16.dp else 24.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    ChromeOsDesktopSearchPill(
+                        isIncognito = true,
+                        onClick = onOpenLauncher
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                         border = BorderStroke(
                             width = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -304,7 +356,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Responsive Safari / Arc-inspired Normal Home: Wordmark + Adaptive Squircle Speed Dial
+                // ChromeOS Desktop Workspace: Brand + Everything Search Pill + Web Apps + OS Utilities
                 val columns = responsive.speedDialColumns
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -312,9 +364,9 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .widthIn(max = responsive.maxSheetWidth)
                         .weight(1f),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = responsive.homeBottomClearance),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = responsive.homeBottomClearance),
                     horizontalArrangement = Arrangement.spacedBy(responsive.speedDialSpacing),
-                    verticalArrangement = Arrangement.spacedBy(responsive.speedDialSpacing + 4.dp)
+                    verticalArrangement = Arrangement.spacedBy(responsive.speedDialSpacing + 2.dp)
                 ) {
                     item(span = { GridItemSpan(columns) }) {
                         Column(
@@ -326,6 +378,29 @@ fun HomeScreen(
                                 ),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Workspaces,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = stringResource(R.string.chromeos_desk_1),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.displayLarge.copy(
@@ -339,6 +414,11 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            ChromeOsDesktopSearchPill(
+                                isIncognito = false,
+                                onClick = onOpenLauncher
                             )
                         }
                     }
@@ -374,10 +454,10 @@ fun HomeScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(responsive.speedDialCornerRadius),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                 ),
                                 modifier = Modifier.size(responsive.speedDialTileSize)
                             ) {
@@ -398,6 +478,60 @@ fun HomeScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    // ChromeOS Built-in Utility Apps Row
+                    item(span = { GridItemSpan(columns) }) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Công cụ Velo OS",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(start = 2.dp)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DesktopSystemAppCard(
+                                    icon = Icons.Rounded.FolderOpen,
+                                    label = "Tệp",
+                                    onClick = onOpenDownloads,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("desktop_files_card")
+                                )
+                                DesktopSystemAppCard(
+                                    icon = Icons.Rounded.Bookmarks,
+                                    label = "Dấu trang",
+                                    onClick = onOpenBookmarks,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("desktop_bookmarks_card")
+                                )
+                                DesktopSystemAppCard(
+                                    icon = Icons.Rounded.History,
+                                    label = "Lịch sử",
+                                    onClick = onOpenHistory,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("desktop_history_card")
+                                )
+                                DesktopSystemAppCard(
+                                    icon = Icons.Rounded.Settings,
+                                    label = "Cài đặt",
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("desktop_settings_card")
+                                )
+                            }
                         }
                     }
                 }
@@ -423,6 +557,115 @@ fun HomeScreen(
                 editingDial = null
             }
         )
+    }
+}
+
+@Composable
+private fun ChromeOsDesktopSearchPill(
+    isIncognito: Boolean,
+    onClick: () -> Unit
+) {
+    val responsive = LocalVeloResponsive.current
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(responsive.omniboxPillHeight + 4.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .testTag("home_search_pill")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Apps,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = if (isIncognito) {
+                    "Tìm kiếm ẩn danh hoặc nhập URL..."
+                } else {
+                    stringResource(R.string.search_hint)
+                },
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = responsive.omniboxTextSize
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopSystemAppCard(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+        ),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -510,7 +753,7 @@ private fun SpeedDialEditorDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = if (existing == null) "Thêm phím tắt" else "Chỉnh sửa phím tắt",
+                text = if (existing == null) "Thêm lối tắt web" else "Chỉnh sửa lối tắt web",
                 style = MaterialTheme.typography.titleLarge
             )
         },

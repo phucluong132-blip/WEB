@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -34,12 +35,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPasteGo
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
@@ -58,6 +65,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,6 +76,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.browser.LauncherCalculator
 import com.example.browser.UrlUtils
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.HistoryEntity
@@ -83,6 +92,14 @@ private val QUICK_SEARCH_TOPICS = listOf(
     "Bản đồ"
 )
 
+private data class LauncherOsApp(
+    val id: String,
+    val title: String,
+    val keywords: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OmniboxSheet(
@@ -94,6 +111,12 @@ fun OmniboxSheet(
     isIncognito: Boolean,
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleIncognito: () -> Unit,
+    onCopyCalculation: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -105,6 +128,64 @@ fun OmniboxSheet(
     val clipboardText = remember(context) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()?.takeIf { it.isNotBlank() && it.length <= 300 }
+    }
+
+    val calculationResult = remember(query) {
+        LauncherCalculator.evaluate(query)
+    }
+
+    val osApps = remember(isIncognito) {
+        listOf(
+            LauncherOsApp(
+                id = "files",
+                title = "Tệp & Tải xuống",
+                keywords = "tep tai xuong files downloads",
+                icon = Icons.Rounded.FolderOpen,
+                onClick = onOpenDownloads
+            ),
+            LauncherOsApp(
+                id = "bookmarks",
+                title = "Dấu trang",
+                keywords = "dau trang bookmarks",
+                icon = Icons.Rounded.Bookmarks,
+                onClick = onOpenBookmarks
+            ),
+            LauncherOsApp(
+                id = "history",
+                title = "Lịch sử",
+                keywords = "lich su history",
+                icon = Icons.Rounded.History,
+                onClick = onOpenHistory
+            ),
+            LauncherOsApp(
+                id = "incognito",
+                title = if (isIncognito) "Thoát ẩn danh" else "Tab ẩn danh",
+                keywords = "an danh incognito rieng tu",
+                icon = Icons.Rounded.VisibilityOff,
+                onClick = {
+                    onDismiss()
+                    onToggleIncognito()
+                }
+            ),
+            LauncherOsApp(
+                id = "settings",
+                title = "Cài đặt OS",
+                keywords = "cai dat settings thong tin cap nhat",
+                icon = Icons.Rounded.Settings,
+                onClick = onOpenSettings
+            )
+        )
+    }
+
+    val matchingOsApps = remember(query, osApps) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            osApps
+        } else {
+            osApps.filter { app ->
+                app.title.lowercase().contains(q) || app.keywords.contains(q)
+            }
+        }
     }
 
     val matchingBookmarks = remember(query, bookmarks, isIncognito) {
@@ -125,7 +206,9 @@ fun OmniboxSheet(
 
     val domainQuickChips = remember(query) {
         val cleaned = query.trim()
-        if (cleaned.isNotBlank() && !cleaned.contains(' ') && !cleaned.contains('.') && cleaned.length <= 24) {
+        if (cleaned.isNotBlank() && !cleaned.contains(' ') && !cleaned.contains('.') &&
+            calculationResult == null && cleaned.length <= 24
+        ) {
             listOf("${cleaned}.com", "${cleaned}.vn", "${cleaned}.org")
         } else {
             emptyList()
@@ -148,7 +231,50 @@ fun OmniboxSheet(
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Rich Content & Suggestions Area above the bottom input bar
+            // ChromeOS Launcher Header Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = responsive.maxSheetWidth)
+                    .padding(horizontal = responsive.screenHorizontalPadding, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = if (isIncognito) "Trình khởi chạy Ẩn danh" else "Trình khởi chạy Velo OS",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close)
+                    )
+                }
+            }
+
+            // Results, Instant Calculator, OS Apps, History & Bookmarks
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -156,10 +282,75 @@ fun OmniboxSheet(
                     .widthIn(max = responsive.maxSheetWidth)
                     .padding(horizontal = responsive.screenHorizontalPadding),
                 reverseLayout = true,
-                contentPadding = PaddingValues(vertical = 12.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (query.isNotBlank()) {
+                    // Instant ChromeOS Launcher Calculator Card
+                    if (calculationResult != null) {
+                        item(key = "launcher_calculator_result") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Result", calculationResult))
+                                        onCopyCalculation(calculationResult)
+                                    }
+                                    .testTag("launcher_calculator_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Calculate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = query.trim(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "= $calculationResult",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Sao chép kết quả",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     item(key = "google_search_action") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -199,6 +390,18 @@ fun OmniboxSheet(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        }
+                    }
+
+                    if (matchingOsApps.isNotEmpty()) {
+                        items(matchingOsApps, key = { "app_${it.id}" }) { app ->
+                            OmniboxSuggestionRow(
+                                icon = app.icon,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = app.title,
+                                subtitle = "Ứng dụng hệ thống Velo OS",
+                                onClick = app.onClick
+                            )
                         }
                     }
 
@@ -254,7 +457,63 @@ fun OmniboxSheet(
                         )
                     }
                 } else {
-                    // Empty Query State: Rich Quick Search + Recent Visits + Bookmarks (no blank dark void!)
+                    // Empty Query State: Pinned OS Apps + Quick Topics + Recent Visits + Bookmarks
+                    item(key = "os_apps_bar") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Ứng dụng Velo OS",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    osApps.forEach { app ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable(onClick = app.onClick)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = app.icon,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = app.title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item(key = "quick_search_topics") {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
@@ -278,8 +537,8 @@ fun OmniboxSheet(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Gợi ý tìm kiếm nhanh",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        text = "Gợi ý tìm kiếm nhanh • Tính nhẩm (VD: 25*4)",
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -488,7 +747,7 @@ fun OmniboxSheet(
                 }
             }
 
-            // Bottom Single-Line Adaptive Input Dock (never wraps placeholder onto 2 lines)
+            // Bottom Single-Line Adaptive Launcher Search Pill
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 6.dp,
@@ -614,7 +873,7 @@ fun OmniboxSheet(
 
 @Composable
 private fun OmniboxSuggestionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     iconTint: Color,
     title: String,
     subtitle: String,

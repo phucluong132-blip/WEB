@@ -38,7 +38,37 @@ jobs:
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            cat <<'EOF' | tr -d ' \r\n' | base64 -d > debug.keystore
+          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
+          EOF
           fi
 
       - name: Grant execute permission for gradlew

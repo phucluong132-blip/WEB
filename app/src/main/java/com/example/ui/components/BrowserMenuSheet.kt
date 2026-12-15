@@ -16,30 +16,46 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ChromeReaderMode
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Brightness4
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -58,14 +74,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.browser.BrowserTab
+import com.example.browser.NetworkKind
+import com.example.browser.SystemStatusSnapshot
+import com.example.ui.theme.ChromeOsThemeMode
+import com.example.ui.theme.IncognitoAlertAccent
 import com.example.ui.theme.LocalVeloResponsive
+import com.example.ui.theme.VeloWidthTier
 
-private data class GridMenuAction(
+private data class QuickSettingTileModel(
     val icon: ImageVector,
-    val label: String,
-    val badge: String? = null,
-    val isActive: Boolean = false,
-    val enabled: Boolean = true,
+    val title: String,
+    val subtitle: String,
+    val isActive: Boolean,
     val testTag: String,
     val onClick: () -> Unit
 )
@@ -73,12 +93,22 @@ private data class GridMenuAction(
 @Composable
 fun BrowserMenuSheet(
     activeTab: BrowserTab,
+    themeMode: ChromeOsThemeMode,
+    isNightLightEnabled: Boolean,
+    nightLightIntensity: Float,
+    pageZoomPercent: Int,
+    systemStatus: SystemStatusSnapshot,
     isBookmarked: Boolean,
     isAdBlockEnabled: Boolean,
     isDarkWebEnabled: Boolean,
     isScrollToolbarEnabled: Boolean,
     totalAdsBlocked: Long,
     onDismiss: () -> Unit,
+    onCycleThemeMode: () -> Unit,
+    onToggleNightLight: () -> Unit,
+    onNightLightIntensityChange: (Float) -> Unit,
+    onAdjustPageZoom: (Int) -> Unit,
+    onResetPageZoom: () -> Unit,
     onToggleBookmark: () -> Unit,
     onReload: () -> Unit,
     onShare: () -> Unit,
@@ -88,6 +118,7 @@ fun BrowserMenuSheet(
     onOpenFindInPage: () -> Unit,
     onToggleDarkWeb: () -> Unit,
     onToggleIncognito: () -> Unit,
+    onWipeAllIncognito: () -> Unit,
     onToggleAdBlock: () -> Unit,
     onToggleScrollToolbar: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -97,105 +128,84 @@ fun BrowserMenuSheet(
 ) {
     BackHandler(onBack = onDismiss)
     val responsive = LocalVeloResponsive.current
-    val columns = responsive.menuGridColumns
+    val isWide = responsive.widthTier == VeloWidthTier.MEDIUM || responsive.widthTier == VeloWidthTier.EXPANDED
 
-    val gridItems = listOf(
-        GridMenuAction(
-            icon = Icons.AutoMirrored.Rounded.ChromeReaderMode,
-            label = "Đọc sách",
-            enabled = !activeTab.isHome,
-            testTag = "menu_reader_mode",
-            onClick = onOpenReaderMode
+    val themeLabel = when (themeMode) {
+        ChromeOsThemeMode.SYSTEM -> "Hệ thống"
+        ChromeOsThemeMode.LIGHT -> "Nền sáng"
+        ChromeOsThemeMode.DARK -> "Nền tối"
+    }
+
+    val quickTiles = listOf(
+        QuickSettingTileModel(
+            icon = Icons.Rounded.Brightness4,
+            title = "Giao diện",
+            subtitle = themeLabel,
+            isActive = themeMode != ChromeOsThemeMode.SYSTEM,
+            testTag = "menu_theme_toggle",
+            onClick = onCycleThemeMode
         ),
-        GridMenuAction(
-            icon = Icons.Rounded.FindInPage,
-            label = "Tìm trang",
-            enabled = !activeTab.isHome,
-            testTag = "menu_find_in_page",
-            onClick = onOpenFindInPage
+        QuickSettingTileModel(
+            icon = Icons.Rounded.Nightlight,
+            title = stringResource(R.string.chromeos_night_light),
+            subtitle = if (isNightLightEnabled) "Đang bật" else "Đã tắt",
+            isActive = isNightLightEnabled,
+            testTag = "menu_night_light_toggle",
+            onClick = onToggleNightLight
         ),
-        GridMenuAction(
+        QuickSettingTileModel(
             icon = Icons.Rounded.DarkMode,
-            label = "Nền tối web",
+            title = "Nền tối web",
+            subtitle = if (isDarkWebEnabled) "Đang bật" else "Đã tắt",
             isActive = isDarkWebEnabled,
             testTag = "menu_dark_web_toggle",
             onClick = onToggleDarkWeb
         ),
-        GridMenuAction(
-            icon = Icons.Rounded.DesktopWindows,
-            label = "Máy tính",
-            isActive = activeTab.isDesktopMode,
-            testTag = "menu_desktop_toggle",
-            onClick = onToggleDesktopMode
-        ),
-        GridMenuAction(
+        QuickSettingTileModel(
             icon = Icons.Rounded.Shield,
-            label = "Chặn QC",
-            badge = if (isAdBlockEnabled && totalAdsBlocked > 0) totalAdsBlocked.toString() else null,
+            title = "Chặn QC",
+            subtitle = if (isAdBlockEnabled) "Chặn $totalAdsBlocked" else "Đã tắt",
             isActive = isAdBlockEnabled,
             testTag = "menu_adblock_toggle",
             onClick = onToggleAdBlock
         ),
-        GridMenuAction(
+        QuickSettingTileModel(
+            icon = Icons.Rounded.DesktopWindows,
+            title = "Máy tính",
+            subtitle = if (activeTab.isDesktopMode) "Bản PC" else "Di động",
+            isActive = activeTab.isDesktopMode,
+            testTag = "menu_desktop_toggle",
+            onClick = onToggleDesktopMode
+        ),
+        QuickSettingTileModel(
             icon = Icons.Rounded.VisibilityOff,
-            label = "Ẩn danh",
+            title = "Ẩn danh",
+            subtitle = if (activeTab.isIncognito) "Đang bật" else "Chế độ thường",
             isActive = activeTab.isIncognito,
             testTag = "menu_incognito_toggle",
             onClick = {
                 onDismiss()
                 onToggleIncognito()
             }
-        ),
-        GridMenuAction(
-            icon = Icons.Rounded.Bookmarks,
-            label = "Dấu trang",
-            testTag = "menu_bookmarks_nav",
-            onClick = onOpenBookmarks
-        ),
-        GridMenuAction(
-            icon = Icons.Rounded.History,
-            label = "Lịch sử",
-            testTag = "menu_history_nav",
-            onClick = onOpenHistory
-        ),
-        GridMenuAction(
-            icon = Icons.Rounded.Download,
-            label = "Tải xuống",
-            testTag = "menu_downloads_nav",
-            onClick = onOpenDownloads
-        ),
-        GridMenuAction(
-            icon = Icons.Rounded.SwapVert,
-            label = "Ẩn thanh",
-            isActive = isScrollToolbarEnabled,
-            testTag = "menu_scroll_toolbar_toggle",
-            onClick = onToggleScrollToolbar
-        ),
-        GridMenuAction(
-            icon = Icons.Rounded.Info,
-            label = "Cài đặt",
-            testTag = "menu_about_settings_nav",
-            onClick = onOpenAboutSettings
         )
     )
 
-    // Scrim + Compact Floating Popover Card anchored cleanly above bottom edge
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
+            .background(Color.Black.copy(alpha = 0.42f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss
             ),
-        contentAlignment = Alignment.BottomCenter
+        contentAlignment = if (isWide) Alignment.BottomEnd else Alignment.BottomCenter
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp,
-            shadowElevation = 16.dp,
+            shadowElevation = 18.dp,
             border = BorderStroke(
                 width = 0.75.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
@@ -207,7 +217,7 @@ fun BrowserMenuSheet(
                     vertical = responsive.bottomDockVerticalPadding + 4.dp
                 )
                 .fillMaxWidth()
-                .widthIn(max = 520.dp)
+                .widthIn(max = 440.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -221,81 +231,375 @@ fun BrowserMenuSheet(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Page Quick Action Strip
+                // ChromeOS Quick Settings Header: Profile / Session + Settings Gear + Close
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (activeTab.isIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (activeTab.isIncognito) "Phiên ẩn danh Velo" else "Velo OS",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (systemStatus.dateLabel.isNotBlank()) {
+                                Text(
+                                    text = "${systemStatus.clockTime} • ${systemStatus.dateLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (activeTab.isIncognito) {
+                            IconButton(
+                                onClick = {
+                                    onDismiss()
+                                    onWipeAllIncognito()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("menu_wipe_incognito")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = stringResource(R.string.incognito_wipe_all_button),
+                                    tint = IncognitoAlertAccent
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenAboutSettings,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("menu_about_settings_nav")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = stringResource(R.string.settings_about_title),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // 2x3 ChromeOS Quick Settings Pill Tiles
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    quickTiles.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { tile ->
+                                ChromeOsQuickTile(
+                                    tile = tile,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Page Controls Strip when browsing a web page
+                if (!activeTab.isHome) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MenuQuickPill(
+                                icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                                label = if (isBookmarked) "Đã lưu" else "Lưu",
+                                highlighted = isBookmarked,
+                                onClick = {
+                                    onToggleBookmark()
+                                    onDismiss()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_bookmark_action")
+                            )
+                            MenuQuickPill(
+                                icon = Icons.Rounded.FindInPage,
+                                label = "Tìm chữ",
+                                highlighted = false,
+                                onClick = onOpenFindInPage,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_find_in_page")
+                            )
+                            MenuQuickPill(
+                                icon = Icons.AutoMirrored.Rounded.ChromeReaderMode,
+                                label = "Đọc sách",
+                                highlighted = false,
+                                onClick = onOpenReaderMode,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_reader_mode")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MenuQuickPill(
+                                icon = Icons.Rounded.Refresh,
+                                label = stringResource(R.string.reload_page),
+                                highlighted = false,
+                                onClick = {
+                                    onReload()
+                                    onDismiss()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_reload_action")
+                            )
+                            MenuQuickPill(
+                                icon = Icons.Rounded.ContentCopy,
+                                label = "Sao chép",
+                                highlighted = false,
+                                onClick = onCopyUrl,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_copy_action")
+                            )
+                            MenuQuickPill(
+                                icon = Icons.Rounded.Share,
+                                label = stringResource(R.string.share_page),
+                                highlighted = false,
+                                onClick = {
+                                    onShare()
+                                    onDismiss()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_share_action")
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                // Page Zoom Control Row + Scroll Auto-Hide Toggle
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chromeos_page_zoom),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { onAdjustPageZoom(-10) },
+                                    enabled = pageZoomPercent > 75,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("zoom_out_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Remove,
+                                        contentDescription = "Thu nhỏ",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = onResetPageZoom)
+                                ) {
+                                    Text(
+                                        text = "${pageZoomPercent}%",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onAdjustPageZoom(10) },
+                                    enabled = pageZoomPercent < 150,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("zoom_in_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Phóng to",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isNightLightEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Nightlight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Slider(
+                                    value = nightLightIntensity,
+                                    onValueChange = onNightLightIntensityChange,
+                                    valueRange = 0.1f..0.7f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // OS Library & Scroll Toolbar Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MenuQuickPill(
-                        icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                        label = if (isBookmarked) "Đã lưu" else "Lưu trang",
-                        enabled = !activeTab.isHome,
-                        highlighted = isBookmarked,
-                        onClick = {
-                            onToggleBookmark()
-                            onDismiss()
-                        },
+                        icon = Icons.Rounded.Bookmarks,
+                        label = "Dấu trang",
+                        highlighted = false,
+                        onClick = onOpenBookmarks,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("menu_bookmark_action")
+                            .testTag("menu_bookmarks_nav")
                     )
                     MenuQuickPill(
-                        icon = Icons.Rounded.Refresh,
-                        label = stringResource(R.string.reload_page),
-                        enabled = !activeTab.isHome,
+                        icon = Icons.Rounded.History,
+                        label = "Lịch sử",
                         highlighted = false,
-                        onClick = {
-                            onReload()
-                            onDismiss()
-                        },
+                        onClick = onOpenHistory,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("menu_reload_action")
+                            .testTag("menu_history_nav")
                     )
                     MenuQuickPill(
-                        icon = Icons.Rounded.ContentCopy,
-                        label = "Sao chép",
-                        enabled = !activeTab.isHome,
+                        icon = Icons.Rounded.FolderOpen,
+                        label = "Tải xuống",
                         highlighted = false,
-                        onClick = onCopyUrl,
+                        onClick = onOpenDownloads,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("menu_copy_action")
+                            .testTag("menu_downloads_nav")
                     )
                     MenuQuickPill(
-                        icon = Icons.Rounded.Share,
-                        label = stringResource(R.string.share_page),
-                        enabled = !activeTab.isHome,
-                        highlighted = false,
-                        onClick = {
-                            onShare()
-                            onDismiss()
-                        },
+                        icon = Icons.Rounded.SwapVert,
+                        label = "Ẩn thanh",
+                        highlighted = isScrollToolbarEnabled,
+                        onClick = onToggleScrollToolbar,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("menu_share_action")
+                            .testTag("menu_scroll_toolbar_toggle")
                     )
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                // Live Android Hardware Status Footer (Battery & Network)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = when (systemStatus.networkKind) {
+                                    NetworkKind.WIFI -> Icons.Rounded.Wifi
+                                    NetworkKind.CELLULAR -> Icons.Rounded.SignalCellularAlt
+                                    NetworkKind.OTHER -> Icons.Rounded.Wifi
+                                    NetworkKind.OFFLINE -> Icons.Rounded.WifiOff
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = systemStatus.networkLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
-                // Compact Floating Icon Grid
-                val rows = gridItems.chunked(columns)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowItems.forEach { item ->
-                                MenuGridTile(
-                                    action = item,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            repeat(columns - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (systemStatus.isCharging) {
+                                    Icons.Rounded.BatteryChargingFull
+                                } else {
+                                    Icons.Rounded.BatteryStd
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (systemStatus.isCharging) {
+                                    "Pin ${systemStatus.batteryPercent}% • Đang sạc"
+                                } else {
+                                    "Pin ${systemStatus.batteryPercent}%"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -305,110 +609,124 @@ fun BrowserMenuSheet(
 }
 
 @Composable
+private fun ChromeOsQuickTile(
+    tile: QuickSettingTileModel,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (tile.isActive) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+    }
+    val fg = if (tile.isActive) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = bg,
+        border = if (tile.isActive) {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        } else {
+            null
+        },
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = tile.onClick)
+            .testTag(tile.testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (tile.isActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = tile.icon,
+                    contentDescription = tile.title,
+                    tint = if (tile.isActive) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tile.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (tile.isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = tile.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fg.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MenuQuickPill(
     icon: ImageVector,
     label: String,
-    enabled: Boolean,
     highlighted: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = when {
-            highlighted -> MaterialTheme.colorScheme.primaryContainer
-            enabled -> MaterialTheme.colorScheme.surfaceVariant
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
         },
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = when {
-                    highlighted -> MaterialTheme.colorScheme.primary
-                    enabled -> MaterialTheme.colorScheme.onSurface
-                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                tint = if (highlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
                 },
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-private fun MenuGridTile(
-    action: GridMenuAction,
-    modifier: Modifier = Modifier
-) {
-    val containerColor = when {
-        !action.enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-        action.isActive -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-    }
-    val contentColor = when {
-        !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-        action.isActive -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        border = if (action.isActive) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-        } else {
-            null
-        },
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = action.enabled, onClick = action.onClick)
-            .testTag(action.testTag)
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                Icon(
-                    imageVector = action.icon,
-                    contentDescription = action.label,
-                    tint = if (action.isActive && action.enabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        contentColor
-                    },
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (action.badge != null) "${action.label} (${action.badge})" else action.label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (action.isActive) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentColor,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center

@@ -24,20 +24,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -45,12 +53,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.ui.theme.ChromeOsThemeMode
 import com.example.update.UpdateDownloadState
 import com.example.update.UpdateMetadata
 import java.io.File
@@ -150,6 +160,16 @@ fun UpdateAvailableDialog(
 
 @Composable
 fun AboutSettingsScreen(
+    themeMode: ChromeOsThemeMode,
+    isNightLightEnabled: Boolean,
+    isDarkWebEnabled: Boolean,
+    isAdBlockEnabled: Boolean,
+    isScrollToolbarEnabled: Boolean,
+    onSelectThemeMode: (ChromeOsThemeMode) -> Unit,
+    onToggleNightLight: () -> Unit,
+    onToggleDarkWeb: () -> Unit,
+    onToggleAdBlock: () -> Unit,
+    onToggleScrollToolbar: () -> Unit,
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
     availableUpdate: UpdateMetadata?,
@@ -208,7 +228,85 @@ fun AboutSettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Version & Identity Card
+                // ChromeOS Display & Privacy Preferences Card
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Brightness4,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Hiển thị & Quyền riêng tư Velo OS",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = themeMode == ChromeOsThemeMode.SYSTEM,
+                                onClick = { onSelectThemeMode(ChromeOsThemeMode.SYSTEM) },
+                                label = { Text("Hệ thống") }
+                            )
+                            FilterChip(
+                                selected = themeMode == ChromeOsThemeMode.LIGHT,
+                                onClick = { onSelectThemeMode(ChromeOsThemeMode.LIGHT) },
+                                label = { Text("Nền sáng") }
+                            )
+                            FilterChip(
+                                selected = themeMode == ChromeOsThemeMode.DARK,
+                                onClick = { onSelectThemeMode(ChromeOsThemeMode.DARK) },
+                                label = { Text("Nền tối") }
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Nightlight,
+                            title = "Ánh sáng ban đêm (Night Light)",
+                            subtitle = "Làm ấm màn hình giúp dịu mắt vào ban đêm",
+                            checked = isNightLightEnabled,
+                            onCheckedChange = { onToggleNightLight() }
+                        )
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.DarkMode,
+                            title = "Chế độ nền tối cho trang web",
+                            subtitle = "Tự động chuyển nền tối cho các trang web nền sáng",
+                            checked = isDarkWebEnabled,
+                            onCheckedChange = { onToggleDarkWeb() }
+                        )
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Shield,
+                            title = "Chặn quảng cáo & trình theo dõi",
+                            subtitle = "Giảm tải trang và bảo vệ quyền riêng tư",
+                            checked = isAdBlockEnabled,
+                            onCheckedChange = { onToggleAdBlock() }
+                        )
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.SwapVert,
+                            title = "Tự ẩn thanh điều hướng khi cuộn",
+                            subtitle = "Mở rộng không gian đọc toàn màn hình",
+                            checked = isScrollToolbarEnabled,
+                            onCheckedChange = { onToggleScrollToolbar() }
+                        )
+                    }
+                }
+
+                // Version & Identity Card (GitHub update URL stays strictly hidden)
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -248,7 +346,7 @@ fun AboutSettingsScreen(
                         }
 
                         Text(
-                            text = "Trình duyệt web tối giản trên nền Android System WebView, tối ưu RAM cho máy cấu hình thấp và tích hợp chặn quảng cáo nhẹ.",
+                            text = "Trình duyệt web phong cách ChromeOS tối giản trên nền Android System WebView, tối ưu RAM và bảo vệ quyền riêng tư.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -388,6 +486,51 @@ fun AboutSettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 

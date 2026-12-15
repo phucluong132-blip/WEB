@@ -1,10 +1,10 @@
 {
-  "versionCode": 105,
-  "versionName": "1.0.5",
+  "versionCode": 108,
+  "versionName": "1.0.8",
   "changelog": [
-    "Cập nhật giao diện tối giản tương thích đa kích thước màn hình",
-    "Bổ sung Tìm chữ trong trang, Nền tối Web và Gợi ý tìm kiếm nhanh",
-    "Cải thiện kiểm tra và tải xuống bản cập nhật trực tiếp trong ứng dụng"
+    "Giao diện Velo OS phong cách ChromeOS với Shelf, khay hệ thống và Bảng cài đặt nhanh",
+    "Logo ứng dụng mới nổi bật, hỗ trợ Ánh sáng ban đêm, Thu phóng trang và Máy tính nhanh",
+    "Cố định chữ ký số APK thống nhất giữa GitHub Actions và Google AI Studio"
   ],
   "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
 }

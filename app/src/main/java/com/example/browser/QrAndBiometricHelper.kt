@@ -1,5 +1,6 @@
 package com.example.browser
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -61,19 +62,30 @@ object QrCodeUtils {
 object IncognitoBiometricHelper {
 
     fun canAuthenticate(context: Context): Boolean {
-        val manager = BiometricManager.from(context)
-        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        } else {
-            @Suppress("DEPRECATION")
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        }
         return runCatching {
-            manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+            val manager = BiometricManager.from(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+            } else {
+                val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                val hasDeviceSecure = km?.isDeviceSecure == true
+                val hasBiometric = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                    BiometricManager.BIOMETRIC_SUCCESS
+                hasBiometric || hasDeviceSecure
+            }
         }.getOrDefault(false)
+    }
+
+    fun isRecoverableHardwareOrCredentialUnavailable(errorCode: Int): Boolean {
+        return errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS ||
+            errorCode == BiometricPrompt.ERROR_HW_NOT_PRESENT ||
+            errorCode == BiometricPrompt.ERROR_HW_UNAVAILABLE ||
+            errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
+            errorCode == BiometricPrompt.ERROR_SECURITY_UPDATE_REQUIRED ||
+            errorCode == BiometricPrompt.ERROR_VENDOR
     }
 
     fun promptUnlock(
@@ -82,48 +94,66 @@ object IncognitoBiometricHelper {
         onFallbackDirectUnlock: () -> Unit,
         onError: (String) -> Unit
     ) {
-        if (!canAuthenticate(activity)) {
+        if (activity.isFinishing || activity.isDestroyed || !canAuthenticate(activity)) {
             onFallbackDirectUnlock()
             return
         }
         val executor = ContextCompat.getMainExecutor(activity)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    super.onAuthenticationSucceeded(result)
-                    onSuccess()
-                }
+        val prompt = runCatching {
+            BiometricPrompt(
+                activity,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        onSuccess()
+                    }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    super.onAuthenticationError(errorCode, errString)
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                    ) {
-                        onError(errString.toString())
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        if (isRecoverableHardwareOrCredentialUnavailable(errorCode)) {
+                            onFallbackDirectUnlock()
+                        } else if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                            errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                            errorCode != BiometricPrompt.ERROR_CANCELED
+                        ) {
+                            onError(errString.toString())
+                        }
                     }
                 }
-            }
-        )
-
-        val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Mở khóa Tab Ẩn danh")
-            .setSubtitle("Xác thực vân tay hoặc mã PIN thiết bị để tiếp tục")
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
-        } else {
-            @Suppress("DEPRECATION")
-            builder.setDeviceCredentialAllowed(true)
+        }.getOrNull()
+
+        if (prompt == null) {
+            onFallbackDirectUnlock()
+            return
+        }
+
+        val info = runCatching {
+            val builder = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Mở khóa Tab Ẩn danh")
+                .setSubtitle("Xác thực vân tay hoặc mã PIN thiết bị để tiếp tục")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(true)
+            }
+            builder.build()
+        }.getOrNull()
+
+        if (info == null) {
+            onFallbackDirectUnlock()
+            return
         }
 
         runCatching {
-            prompt.authenticate(builder.build())
+            prompt.authenticate(info)
         }.onFailure {
             onFallbackDirectUnlock()
         }

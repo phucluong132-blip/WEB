@@ -50,6 +50,7 @@ interface WebViewEventCallbacks {
     fun onShowCustomVideoView(view: View, callback: WebChromeClient.CustomViewCallback) {}
     fun onHideCustomVideoView() {}
     fun onLinkLongPressed(tabId: String, url: String) {}
+    fun onMainFrameLoadError(tabId: String) {}
 }
 
 /**
@@ -206,6 +207,7 @@ class WebViewPoolManager(
                     existing.loadUrl(tab.url)
                 }
             }
+            existing.requestLayout()
             existing.invalidate()
             return false
         }
@@ -405,7 +407,7 @@ class WebViewPoolManager(
         val path = runCatching { Uri.parse(url).path }.getOrNull() ?: return false
         val archiveRoot = offlinePagesDir(appContext).canonicalPath
         val targetCanonical = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
-        return targetCanonical.startsWith(archiveRoot)
+        return targetCanonical.startsWith("$archiveRoot${File.separator}")
     }
 
     private fun applyDataSaverSettings(settings: WebSettings, enabled: Boolean) {
@@ -414,11 +416,12 @@ class WebViewPoolManager(
     }
 
     private fun clearIncognitoFootprint() {
+        // Storage & form data are wiped immediately; cookie deletion + normal session restore
+        // is sequenced inside IncognitoCookieIsolator.exitIncognitoAndRestoreNormal() to avoid async races.
         runCatching {
-            CookieManager.getInstance().removeSessionCookies(null)
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()
+            @Suppress("DEPRECATION")
+            android.webkit.WebViewDatabase.getInstance(appContext).clearFormData()
         }
     }
 
@@ -642,6 +645,7 @@ class WebViewPoolManager(
                         return true
                     }
                     if (request.isForMainFrame) {
+                        view?.settings?.allowFileAccess = false
                         currentHosts[tab.id] = targetUri.host
                     }
                     return false
@@ -718,6 +722,17 @@ class WebViewPoolManager(
                     canGoBack = view?.canGoBack() == true,
                     canGoForward = view?.canGoForward() == true
                 )
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    callbacks.onMainFrameLoadError(tab.id)
+                }
             }
 
             override fun onRenderProcessGone(
@@ -1039,7 +1054,7 @@ class WebViewPoolManager(
                 }
                 try {
                     setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                } catch (_: SecurityException) {
+                } catch (_: Exception) {
                     setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
                 }
             }
@@ -1058,12 +1073,12 @@ class WebViewPoolManager(
                         val uriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
                         val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else -1L
                         val localUri = if (uriIdx >= 0) cursor.getString(uriIdx).orEmpty() else ""
-                        val path = if (localUri.startsWith("file://")) {
-                            Uri.parse(localUri).path.orEmpty()
-                        } else {
-                            ""
+                        val pathOrContentUri = when {
+                            localUri.startsWith("file://") -> Uri.parse(localUri).path.orEmpty()
+                            localUri.startsWith("content://") -> localUri
+                            else -> ""
                         }
-                        size to path
+                        size to pathOrContentUri
                     } else {
                         -1L to ""
                     }

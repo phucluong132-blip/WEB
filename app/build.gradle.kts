@@ -9,8 +9,8 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    val ciVersionCode = (findProperty("veloVersionCode") as? String)?.toIntOrNull() ?: 150
-    val ciVersionName = (findProperty("veloVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.5.0"
+    val ciVersionCode = (findProperty("veloVersionCode") as? String)?.toIntOrNull() ?: 151
+    val ciVersionName = (findProperty("veloVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.5.1"
 
     applicationId = "com.aistudio.velobrowser.xkrpqm"
     minSdk = 24

@@ -1,11 +1,11 @@
 {
-  "versionCode": 150,
-  "versionName": "1.5.0",
+  "versionCode": 151,
+  "versionName": "1.5.1",
   "changelog": [
-    "Bổ sung Chế độ Đọc sách (Sáng/Vàng dịu/Tối) & Lưu trang ngoại tuyến",
-    "Hỗ trợ Video toàn màn hình, Hình trong hình (PiP) & Chia sẻ mã QR / Quét QR",
-    "Kéo để tải lại trang, vuốt thanh địa chỉ chuyển tab & Dịch nhanh sang Tiếng Việt",
-    "Tăng cường bảo mật Ẩn danh (Khóa vân tay/PIN, Tự xóa lịch sử & cache khi thoát)"
+    "Kiểm toán toàn diện vòng đời WebView, tách cookie ẩn danh không mất phiên tab thường",
+    "Sửa lỗi PiP khi tạm dừng, đảm bảo thoát video toàn màn hình khôi phục thanh công cụ mượt mà",
+    "Bảo vệ bộ lọc Cookie Banner tránh ẩn nhầm nội dung chính & fallback sinh trắc học an toàn",
+    "Tương thích Scoped Storage Android 10-16 cho tải xuống và lưu trang ngoại tuyến"
   ],
   "apkUrl": "https://github.com/phucluong132-blip/WEB/releases/latest/download/app-debug.apk"
 }

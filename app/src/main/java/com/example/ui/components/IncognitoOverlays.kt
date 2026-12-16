@@ -200,7 +200,7 @@ fun IncognitoPrivacyLockOverlay(
         modifier = modifier
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.background.copy(alpha = 0.99f),
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("incognito_privacy_lock_overlay")

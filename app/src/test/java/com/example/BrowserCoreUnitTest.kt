@@ -242,4 +242,29 @@ class BrowserCoreUnitTest {
         assertEquals("com.google.zxing.client.android", parsed.packageName)
         assertEquals("https://example.com/fallback", parsed.browserFallbackUrl)
     }
+
+    @Test
+    fun cookieBannerCleanup_protectsMainContainersAndBiometricFallbackHandlesMissingHardware() {
+        val js = AdBlocker.COOKIE_BANNER_CLEANUP_JS
+        assertTrue(js.contains("tag === 'body'"))
+        assertTrue(js.contains("tag === 'main'"))
+        assertTrue(js.contains("el.querySelector('main, article')"))
+        assertTrue(js.contains("cs.position === 'fixed'"))
+
+        assertTrue(
+            com.example.browser.IncognitoBiometricHelper.isRecoverableHardwareOrCredentialUnavailable(
+                androidx.biometric.BiometricPrompt.ERROR_NO_BIOMETRICS
+            )
+        )
+        assertTrue(
+            com.example.browser.IncognitoBiometricHelper.isRecoverableHardwareOrCredentialUnavailable(
+                androidx.biometric.BiometricPrompt.ERROR_HW_NOT_PRESENT
+            )
+        )
+        assertFalse(
+            com.example.browser.IncognitoBiometricHelper.isRecoverableHardwareOrCredentialUnavailable(
+                androidx.biometric.BiometricPrompt.ERROR_USER_CANCELED
+            )
+        )
+    }
 }

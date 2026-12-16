@@ -10,7 +10,7 @@ import org.json.JSONObject
 /**
  * Isolates Normal cookies from Incognito sessions in a single lightweight WebView process.
  * Snapshots Normal cookies before entering Incognito, wipes active WebView storage for a
- * clean Incognito slate, and wipes Incognito traces before restoring Normal cookies on exit.
+ * clean Incognito slate, and sequentially wipes Incognito traces before restoring Normal cookies on exit.
  */
 class IncognitoCookieIsolator(private val context: Context) {
 
@@ -68,37 +68,65 @@ class IncognitoCookieIsolator(private val context: Context) {
     }
 
     fun exitIncognitoAndRestoreNormal(isColdStartRecovery: Boolean = false) {
-        wipeActiveWebViewData(clearDiskCache = isColdStartRecovery)
-
         val rawSnapshot = prefs.getString(KEY_NORMAL_COOKIE_SNAPSHOT, null)
-        if (!rawSnapshot.isNullOrBlank()) {
-            val cm = CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            runCatching {
-                val json = JSONObject(rawSnapshot)
-                val keys = json.keys()
-                while (keys.hasNext()) {
-                    val origin = keys.next()
-                    val cookieStr = json.optString(origin)
-                    splitCookieHeader(cookieStr).forEach { pair ->
-                        cm.setCookie(origin, pair)
-                    }
-                }
-                cm.flush()
-            }
-        }
-
         prefs.edit()
             .remove(KEY_NORMAL_COOKIE_SNAPSHOT)
             .putBoolean(KEY_INCOGNITO_ACTIVE, false)
             .apply()
+
+        ensureWebViewCacheDirExists()
+        if (isColdStartRecovery) {
+            runCatching {
+                val defaultDir = context.cacheDir.resolve("WebView/Default")
+                defaultDir.resolve("HTTP Cache").deleteRecursively()
+                defaultDir.resolve("Code Cache").deleteRecursively()
+            }
+        }
+        runCatching {
+            WebStorage.getInstance().deleteAllData()
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            WebViewDatabase.getInstance(context).clearFormData()
+        }
+
+        runCatching {
+            val cm = CookieManager.getInstance()
+            // Sequence cookie restore strictly inside removeAllCookies callback so
+            // asynchronous cookie deletion never wipes restored normal session cookies.
+            cm.removeAllCookies {
+                if (!rawSnapshot.isNullOrBlank()) {
+                    restoreCookieSnapshot(cm, rawSnapshot)
+                } else {
+                    cm.flush()
+                }
+            }
+        }.onFailure {
+            if (!rawSnapshot.isNullOrBlank()) {
+                runCatching { restoreCookieSnapshot(CookieManager.getInstance(), rawSnapshot) }
+            }
+        }
+    }
+
+    private fun restoreCookieSnapshot(cm: CookieManager, rawSnapshot: String) {
+        cm.setAcceptCookie(true)
+        runCatching {
+            val json = JSONObject(rawSnapshot)
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val origin = keys.next()
+                val cookieStr = json.optString(origin)
+                splitCookieHeader(cookieStr).forEach { pair ->
+                    cm.setCookie(origin, pair)
+                }
+            }
+            cm.flush()
+        }
     }
 
     fun wipeActiveWebViewData(clearDiskCache: Boolean) {
         ensureWebViewCacheDirExists()
         if (clearDiskCache) {
-            // Only clear cache subdirectories before CookieManager/WebView startup;
-            // never delete cache/WebView itself because AwBrowserProcess expects it for Crashpad/minidumps.
             runCatching {
                 val defaultDir = context.cacheDir.resolve("WebView/Default")
                 defaultDir.resolve("HTTP Cache").deleteRecursively()

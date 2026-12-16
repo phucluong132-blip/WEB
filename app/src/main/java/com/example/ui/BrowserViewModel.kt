@@ -287,6 +287,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update { it.copy(longPressedLinkUrl = url) }
             }
         }
+
+        override fun onMainFrameLoadError(tabId: String) {
+            updateTab(tabId) {
+                it.copy(isLoading = false, progress = 100)
+            }
+        }
     }
 
     val webViewPool: WebViewPoolManager = WebViewPoolManager(
@@ -435,8 +441,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun reloadActiveTab() {
         val tab = _uiState.value.activeTab
         if (tab.isHome) return
-        val webView = webViewPool.getExisting(tab.id) ?: return
+        val webView = webViewPool.getExisting(tab.id)
+        if (webView == null) {
+            updateTab(tab.id) { it.copy(isLoading = false) }
+            return
+        }
         webView.reload()
+    }
+
+    fun setFullscreenVideoState(fullscreen: Boolean) {
+        _uiState.update { it.copy(isFullscreenVideo = fullscreen) }
     }
 
     fun clearCacheAndReloadActiveTab() {
@@ -1078,7 +1092,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun deleteDownloadRecord(download: DownloadEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-            if (download.localPath.isNotBlank()) {
+            if (download.localPath.isNotBlank() && !download.localPath.startsWith("content://")) {
                 runCatching { File(download.localPath).delete() }
             }
             if (download.systemDownloadId > 0L) {
@@ -1097,15 +1111,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         var uri = dm?.let { runCatching { it.getUriForDownloadedFile(download.systemDownloadId) }.getOrNull() }
         if (uri == null && download.localPath.isNotBlank()) {
-            val localFile = File(download.localPath)
-            if (localFile.exists()) {
-                uri = runCatching {
-                    FileProvider.getUriForFile(
-                        appContext,
-                        "${appContext.packageName}.fileprovider",
-                        localFile
-                    )
-                }.getOrNull()
+            if (download.localPath.startsWith("content://")) {
+                uri = runCatching { Uri.parse(download.localPath) }.getOrNull()
+            } else {
+                val localFile = File(download.localPath)
+                if (localFile.exists()) {
+                    uri = runCatching {
+                        FileProvider.getUriForFile(
+                            appContext,
+                            "${appContext.packageName}.fileprovider",
+                            localFile
+                        )
+                    }.getOrNull()
+                }
             }
         }
         if (uri != null) {

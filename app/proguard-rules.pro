@@ -12,17 +12,25 @@
     @androidx.room.* <methods>;
 }
 
-# Preserve JavascriptInterface bridge methods used by WebView
+# Preserve WebView JavascriptInterface bridge & annotations (Reader Mode / Video PiP hook)
+-keepattributes *Annotation*,JavascriptInterface,SourceFile,LineNumberTable
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keep class com.example.browser.WebViewPoolManager$** { *; }
+-keepclassmembers class * extends android.webkit.WebViewClient { *; }
+-keepclassmembers class * extends android.webkit.WebChromeClient { *; }
 
 # Preserve Reader Mode & UpdateMetadata data models
 -keep class com.example.update.UpdateMetadata { *; }
+-keep class com.example.browser.ReaderExtractor { *; }
 -keep class com.example.browser.ReaderArticle { *; }
 -keep class com.example.browser.ReaderBlock { *; }
+-keep class com.example.browser.ReaderBlock$** { *; }
 
-# ZXing & Biometric
+# BiometricPrompt & ZXing
+-keep class androidx.biometric.** { *; }
+-dontwarn androidx.biometric.**
 -dontwarn com.google.zxing.**
 
 # Keep FileProvider & AndroidX core startup classes
@@ -35,6 +43,4 @@
     volatile <fields>;
 }
 
-# Keep stack trace line numbers cleanly for crash diagnostics
--keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

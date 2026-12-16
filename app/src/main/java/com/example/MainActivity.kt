@@ -191,8 +191,18 @@ class MainActivity : FragmentActivity() {
 
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
+                    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
                     when (event) {
-                        Lifecycle.Event.ON_PAUSE -> viewModel.onAppPaused()
+                        Lifecycle.Event.ON_PAUSE -> {
+                            if (!inPip) {
+                                viewModel.onAppPaused()
+                            }
+                        }
+                        Lifecycle.Event.ON_STOP -> {
+                            if (!inPip) {
+                                viewModel.onAppPaused()
+                            }
+                        }
                         Lifecycle.Event.ON_RESUME -> {
                             canInstallPackages = AppUpdater.canRequestPackageInstalls(context)
                             viewModel.onAppResumed()
@@ -212,7 +222,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val isIncognitoContext = activeTab.isIncognito ||
+            val isIncognitoContext = (activeTab.isIncognito && !activeTab.isHome) ||
+                uiState.isIncognitoPrivacyLocked ||
                 (uiState.activeSheet == BrowserSheet.TAB_SWITCHER && uiState.tabFilter == TabFilter.INCOGNITO)
 
             DisposableEffect(isIncognitoContext) {
@@ -592,9 +603,12 @@ class MainActivity : FragmentActivity() {
         val cb = customViewCallback
         customVideoView = null
         customViewCallback = null
+        viewModel.setFullscreenVideoState(false)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(WindowInsetsCompat.Type.systemBars())
+        window.decorView.requestApplyInsets()
         if (invokeCallback) {
             runCatching { cb?.onCustomViewHidden() }
         }
@@ -682,7 +696,11 @@ private fun WebPageContainer(
                     (wv?.scrollY ?: 0) > 0
                 }
                 setOnRefreshListener {
-                    viewModel.reloadActiveTab()
+                    if (activeTab.isHome) {
+                        isRefreshing = false
+                    } else {
+                        viewModel.reloadActiveTab()
+                    }
                 }
             }
         },
@@ -691,7 +709,7 @@ private fun WebPageContainer(
             val generationTrigger = renderGen
             val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout ?: return@AndroidView
             swipeLayout.isEnabled = swipeRefreshEnabled
-            if (!activeTab.isLoading && swipeLayout.isRefreshing) {
+            if ((!activeTab.isLoading || activeTab.progress >= 95) && swipeLayout.isRefreshing) {
                 swipeLayout.isRefreshing = false
             }
 
@@ -705,6 +723,7 @@ private fun WebPageContainer(
             targetWebView.visibility = View.VISIBLE
             targetWebView.onResume()
             targetWebView.resumeTimers()
+            targetWebView.requestLayout()
         },
         onRelease = { swipeLayout ->
             swipeLayout.isRefreshing = false

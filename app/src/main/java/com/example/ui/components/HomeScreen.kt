@@ -69,6 +69,8 @@ fun HomeScreen(
     isIncognito: Boolean,
     speedDials: List<SpeedDialEntity>,
     onOpenSearch: () -> Unit,
+    onOpenQrScanner: () -> Unit,
+    onWipeAllIncognito: () -> Unit,
     onSpeedDialClick: (SpeedDialEntity) -> Unit,
     onSaveSpeedDial: (title: String, url: String, accentHex: Long, existingId: Long?) -> Unit,
     onDeleteSpeedDial: (Long) -> Unit,
@@ -82,7 +84,7 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .then(if (!isIncognito) Modifier.statusBarsPadding() else Modifier)
+            .statusBarsPadding()
             .padding(horizontal = responsive.screenHorizontalPadding),
         contentAlignment = Alignment.TopCenter
     ) {
@@ -97,7 +99,7 @@ fun HomeScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
@@ -106,29 +108,53 @@ fun HomeScreen(
                         imageVector = Icons.Rounded.VisibilityOff,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = stringResource(R.string.incognito_banner),
                     style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.incognito_description),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp)
                 )
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
                 MinimalSearchPill(
                     isIncognito = true,
                     onClick = onOpenSearch
                 )
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenQrScanner,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Quét QR")
+                    }
+                    OutlinedButton(
+                        onClick = onWipeAllIncognito,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("incognito_home_wipe_button")
+                    ) {
+                        Text(
+                            text = "Thoát & xóa ẩn danh",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             }
         } else {
             val columns = responsive.speedDialColumns

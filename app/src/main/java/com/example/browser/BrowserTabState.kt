@@ -17,6 +17,12 @@ data class BrowserTab(
     val renderGeneration: Int = 0
 )
 
+data class ClosedTabEntry(
+    val title: String,
+    val url: String,
+    val closedAt: Long = System.currentTimeMillis()
+)
+
 enum class BrowserSheet {
     NONE,
     TAB_SWITCHER,

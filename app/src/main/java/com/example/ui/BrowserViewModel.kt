@@ -19,6 +19,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.browser.BrowserSheet
 import com.example.browser.BrowserTab
+import com.example.browser.ClosedTabEntry
 import com.example.browser.IncognitoCookieIsolator
 import com.example.browser.ReaderArticle
 import com.example.browser.ReaderThemePreset
@@ -41,9 +42,11 @@ import com.example.update.AppUpdater
 import com.example.update.UpdateCheckResult
 import com.example.update.UpdateDownloadState
 import com.example.update.UpdateMetadata
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,6 +60,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 data class BrowserUiState(
     val tabs: List<BrowserTab> = listOf(BrowserTab()),
@@ -67,11 +73,14 @@ data class BrowserUiState(
     val isDataSaverEnabled: Boolean = false,
     val isCookieBannerBlockEnabled: Boolean = true,
     val isForceZoomEnabled: Boolean = true,
+    val isHttpsOnlyEnabled: Boolean = true,
+    val isBlockThirdPartyCookiesEnabled: Boolean = true,
     val textZoomPercent: Int = 100,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val isIncognitoLockEnabled: Boolean = true,
     val autoClearOnExit: Boolean = false,
     val totalAdsBlocked: Long = 0L,
+    val recentlyClosedTabs: List<ClosedTabEntry> = emptyList(),
     val isFindInPageVisible: Boolean = false,
     val findQuery: String = "",
     val findActiveMatchIndex: Int = 0,
@@ -84,6 +93,9 @@ data class BrowserUiState(
     val readerFontSizeSp: Int = 17,
     val readerTheme: ReaderThemePreset = ReaderThemePreset.LIGHT,
     val showShareDialog: Boolean = false,
+    val showClearDataDialog: Boolean = false,
+    val showPageInfoDialog: Boolean = false,
+    val openSettingsInMenu: Boolean = false,
     val longPressedLinkUrl: String? = null,
     val isFullscreenVideo: Boolean = false,
     val snackbarMessage: String? = null,
@@ -108,6 +120,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val repository = BrowserRepository(BrowserDatabase.getInstance(appContext))
     private val cookieIsolator = IncognitoCookieIsolator(appContext)
 
+    private val ioCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingAdsByTab = ConcurrentHashMap<String, AtomicInteger>()
+    private val pendingAdsTotal = AtomicLong(0L)
+    private var adFlushJob: Job? = null
+
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var splashDismissJob: Job? = null
@@ -125,6 +142,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             isDataSaverEnabled = prefs.isDataSaverEnabled,
             isCookieBannerBlockEnabled = prefs.isCookieBannerBlockEnabled,
             isForceZoomEnabled = prefs.isForceZoomEnabled,
+            isHttpsOnlyEnabled = prefs.isHttpsOnlyEnabled,
+            isBlockThirdPartyCookiesEnabled = prefs.isBlockThirdPartyCookiesEnabled,
             textZoomPercent = prefs.textZoomPercent,
             searchEngine = prefs.searchEngine,
             isIncognitoLockEnabled = prefs.isIncognitoLockEnabled,
@@ -181,6 +200,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             canGoBack: Boolean,
             canGoForward: Boolean
         ) {
+            flushPendingAdsCounts()
             var isIncognito = false
             updateTab(tabId) {
                 isIncognito = it.isIncognito
@@ -202,23 +222,35 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         override fun onProgressChanged(tabId: String, progress: Int) {
-            updateTab(tabId) {
-                it.copy(
-                    progress = progress,
-                    isLoading = progress < 100
-                )
+            updateTab(tabId) { current ->
+                if (current.progress == progress && current.isLoading == (progress < 100)) {
+                    current
+                } else {
+                    current.copy(
+                        progress = progress,
+                        isLoading = progress < 100
+                    )
+                }
             }
         }
 
         override fun onTitleReceived(tabId: String, title: String) {
-            updateTab(tabId) { it.copy(title = title) }
+            updateTab(tabId) { current ->
+                if (current.title == title) current else current.copy(title = title)
+            }
         }
 
         override fun onAdBlocked(tabId: String) {
-            val newTotal = prefs.totalAdsBlocked + 1L
-            prefs.totalAdsBlocked = newTotal
-            updateTab(tabId) { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
-            _uiState.update { it.copy(totalAdsBlocked = newTotal) }
+            // Accumulate from WebView IO thread and flush in batches to avoid recomposition storms
+            pendingAdsTotal.incrementAndGet()
+            val counter = pendingAdsByTab.getOrPut(tabId) { AtomicInteger(0) }
+            counter.incrementAndGet()
+            if (adFlushJob?.isActive != true) {
+                adFlushJob = viewModelScope.launch {
+                    delay(350L)
+                    flushPendingAdsCounts()
+                }
+            }
         }
 
         override fun onRendererCrashed(tabId: String, recoveryUrl: String) {
@@ -302,6 +334,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         isCookieBannerBlockEnabledProvider = { _uiState.value.isCookieBannerBlockEnabled },
         textZoomPercentProvider = { _uiState.value.textZoomPercent },
         isForceZoomEnabledProvider = { _uiState.value.isForceZoomEnabled },
+        isHttpsOnlyEnabledProvider = { _uiState.value.isHttpsOnlyEnabled },
+        isBlockThirdPartyCookiesProvider = { _uiState.value.isBlockThirdPartyCookiesEnabled },
         callbacks = webViewCallbacks
     )
 
@@ -343,15 +377,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         checkForUpdates(isManual = false)
     }
 
+    fun warmUpWebViewEngine() {
+        webViewPool.warmUpEngine()
+    }
+
     fun getOrCreateActiveWebView(tab: BrowserTab): WebView {
         return webViewPool.getOrCreateWebView(tab)
     }
 
     fun navigateTo(rawInput: String) {
-        val engine = _uiState.value.searchEngine
-        val targetUrl = UrlUtils.resolveInputToUrl(rawInput, engine)
-        if (targetUrl.isBlank()) return
-        val current = _uiState.value.activeTab
+        val state = _uiState.value
+        val resolvedUrl = UrlUtils.resolveInputToUrl(rawInput, state.searchEngine)
+        if (resolvedUrl.isBlank()) return
+        val targetUrl = if (state.isHttpsOnlyEnabled) {
+            UrlUtils.upgradeToHttpsIfNeeded(resolvedUrl)
+        } else {
+            resolvedUrl
+        }
+        val current = state.activeTab
         omniboxSuggestJob?.cancel()
         webViewPool.clearFindInPage(current.id)
         updateTab(current.id) {
@@ -423,6 +466,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } else {
             goHome()
             true
+        }
+    }
+
+    fun goForward(): Boolean {
+        val tab = _uiState.value.activeTab
+        if (tab.isHome) return false
+        val webView = webViewPool.getExisting(tab.id) ?: return false
+        return if (webView.canGoForward()) {
+            webView.goForward()
+            true
+        } else {
+            false
         }
     }
 
@@ -537,9 +592,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val currentTabs = state.tabs
         val target = currentTabs.firstOrNull { it.id == tabId } ?: return
+        val closedEntry = if (!target.isIncognito && !target.isHome && target.url.isNotBlank()) {
+            ClosedTabEntry(title = target.title, url = target.url)
+        } else {
+            null
+        }
         val remaining = currentTabs.filterNot { it.id == tabId }
         val remainingIncognito = remaining.count { it.isIncognito }
         webViewPool.destroyTab(tabId, target.isIncognito, remainingIncognito)
+
+        val updatedClosedStack = if (closedEntry != null) {
+            (listOf(closedEntry) + state.recentlyClosedTabs).take(10)
+        } else {
+            state.recentlyClosedTabs
+        }
 
         if (remaining.isEmpty()) {
             if (target.isIncognito) {
@@ -553,7 +619,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     tabs = listOf(freshTab),
                     activeTabId = freshTab.id,
-                    tabFilter = TabFilter.NORMAL
+                    tabFilter = TabFilter.NORMAL,
+                    recentlyClosedTabs = updatedClosedStack
                 )
             }
             if (target.isIncognito) {
@@ -578,16 +645,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     tabs = remaining,
                     activeTabId = nextActive,
-                    tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL
+                    tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
+                    recentlyClosedTabs = updatedClosedStack
                 )
             }
             webViewPool.pauseInactiveExcept(nextActive)
         }
     }
 
+    fun reopenLastClosedTab() {
+        val currentStack = _uiState.value.recentlyClosedTabs
+        val lastClosed = currentStack.firstOrNull()
+        if (lastClosed == null) {
+            showMessage("Không có tab nào vừa đóng gần đây")
+            return
+        }
+        _uiState.update { it.copy(recentlyClosedTabs = currentStack.drop(1)) }
+        openNewTab(isIncognito = false, initialUrl = lastClosed.url)
+    }
+
     fun closeAllTabs(incognitoOnly: Boolean? = null) {
         val state = _uiState.value
         val currentTabs = state.tabs
+        val newlyClosedNormal = currentTabs
+            .filter { (incognitoOnly == null || it.isIncognito == incognitoOnly) && !it.isIncognito && !it.isHome && it.url.isNotBlank() }
+            .map { ClosedTabEntry(title = it.title, url = it.url) }
+        val updatedClosedStack = (newlyClosedNormal + state.recentlyClosedTabs).take(10)
+
         if (incognitoOnly == null) {
             val count = currentTabs.size
             webViewPool.destroyAll(clearIncognito = true)
@@ -598,7 +682,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     tabs = listOf(freshTab),
                     activeTabId = freshTab.id,
                     activeSheet = BrowserSheet.NONE,
-                    tabFilter = TabFilter.NORMAL
+                    tabFilter = TabFilter.NORMAL,
+                    recentlyClosedTabs = updatedClosedStack
                 )
             }
             showMessage("Đã đóng $count tab")
@@ -627,7 +712,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         tabs = listOf(freshTab),
                         activeTabId = freshTab.id,
                         activeSheet = BrowserSheet.NONE,
-                        tabFilter = TabFilter.NORMAL
+                        tabFilter = TabFilter.NORMAL,
+                        recentlyClosedTabs = updatedClosedStack
                     )
                 }
             } else {
@@ -641,7 +727,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         tabs = toKeep,
                         activeTabId = nextActive,
-                        tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL
+                        tabFilter = if (nextTab.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL,
+                        recentlyClosedTabs = updatedClosedStack
                     )
                 }
                 webViewPool.pauseInactiveExcept(nextActive)
@@ -715,9 +802,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 activeSheet = sheet,
+                openSettingsInMenu = false,
                 omniboxQuery = initialQuery,
                 omniboxSuggestions = emptyList(),
                 searchSuggestions = emptyList(),
+                tabFilter = filter
+            )
+        }
+    }
+
+    fun openSettingsInMenu() {
+        val current = _uiState.value.activeTab
+        val filter = if (current.isIncognito) TabFilter.INCOGNITO else TabFilter.NORMAL
+        _uiState.update {
+            it.copy(
+                activeSheet = BrowserSheet.MENU,
+                openSettingsInMenu = true,
+                showPageInfoDialog = false,
                 tabFilter = filter
             )
         }
@@ -728,6 +829,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 activeSheet = BrowserSheet.NONE,
+                openSettingsInMenu = false,
                 omniboxSuggestions = emptyList(),
                 searchSuggestions = emptyList(),
                 isReaderLoading = false
@@ -828,6 +930,69 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 "Đã tắt tự xóa khi thoát app"
             }
         )
+    }
+
+    fun toggleHttpsOnly() {
+        val next = !_uiState.value.isHttpsOnlyEnabled
+        prefs.isHttpsOnlyEnabled = next
+        _uiState.update { it.copy(isHttpsOnlyEnabled = next) }
+        showMessage(if (next) "Đã bật chỉ dùng kết nối HTTPS an toàn" else "Đã tắt bắt buộc HTTPS")
+    }
+
+    fun toggleBlockThirdPartyCookies() {
+        val next = !_uiState.value.isBlockThirdPartyCookiesEnabled
+        prefs.isBlockThirdPartyCookiesEnabled = next
+        _uiState.update { it.copy(isBlockThirdPartyCookiesEnabled = next) }
+        webViewPool.applyThirdPartyCookiePolicyToAll(next)
+        showMessage(if (next) "Đã bật chặn Cookie theo dõi bên thứ ba" else "Đã cho phép Cookie bên thứ ba")
+    }
+
+    fun openClearDataDialog() {
+        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE, showClearDataDialog = true) }
+    }
+
+    fun dismissClearDataDialog() {
+        _uiState.update { it.copy(showClearDataDialog = false) }
+    }
+
+    fun clearSelectedBrowsingData(
+        clearHistory: Boolean,
+        clearCookies: Boolean,
+        clearCache: Boolean,
+        clearFormData: Boolean
+    ) {
+        if (clearHistory) {
+            ioCleanupScope.launch { repository.clearHistory() }
+        }
+        if (clearCookies) {
+            runCatching {
+                CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+            }
+        }
+        if (clearFormData) {
+            runCatching {
+                WebStorage.getInstance().deleteAllData()
+                @Suppress("DEPRECATION")
+                android.webkit.WebViewDatabase.getInstance(appContext).clearFormData()
+            }
+        }
+        if (clearCache) {
+            webViewPool.clearAllCache()
+        }
+        showMessage("Đã xóa dữ liệu duyệt web đã chọn")
+    }
+
+    fun openPageInfoDialog() {
+        val active = _uiState.value.activeTab
+        if (active.isHome || active.url.isBlank()) {
+            showMessage("Hãy mở một trang web để xem thông tin bảo mật")
+            return
+        }
+        _uiState.update { it.copy(activeSheet = BrowserSheet.NONE, showPageInfoDialog = true) }
+    }
+
+    fun dismissPageInfoDialog() {
+        _uiState.update { it.copy(showPageInfoDialog = false) }
     }
 
     fun toggleDesktopMode() {
@@ -1199,23 +1364,50 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun performCleanupWorkSyncOrAsync(clearToast: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.clearHistory()
+        // Use non-cancellable IO scope so database cleanup completes even when Activity/ViewModel is finishing
+        ioCleanupScope.launch {
+            runCatching { repository.clearHistory() }
+            WebViewPoolManager.pruneDirectoriesToMaxBytes(
+                listOf(File(appContext.cacheDir, "WebView"), File(appContext.cacheDir, "http_cache")),
+                maxBytes = 0L
+            )
         }
         runCatching {
             CookieManager.getInstance().removeSessionCookies(null)
+            CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()
+            @Suppress("DEPRECATION")
+            android.webkit.WebViewDatabase.getInstance(appContext).clearFormData()
         }
         webViewPool.destroyAll(clearIncognito = true)
-        val cacheDir = appContext.cacheDir
-        Thread {
-            WebViewPoolManager.pruneDirectoriesToMaxBytes(
-                listOf(File(cacheDir, "WebView"), File(cacheDir, "http_cache")),
-                maxBytes = 0L
-            )
-        }.start()
         if (clearToast) {
             showMessage("Đã xóa lịch sử & cache")
+        }
+    }
+
+    private fun flushPendingAdsCounts() {
+        val deltaTotal = pendingAdsTotal.getAndSet(0L)
+        if (deltaTotal == 0L && pendingAdsByTab.isEmpty()) return
+
+        val perTabDeltas = HashMap<String, Int>()
+        pendingAdsByTab.forEach { (tabId, counter) ->
+            val delta = counter.getAndSet(0)
+            if (delta > 0) perTabDeltas[tabId] = delta
+        }
+        val newTotal = prefs.totalAdsBlocked + deltaTotal
+        prefs.totalAdsBlocked = newTotal
+        _uiState.update { state ->
+            state.copy(
+                totalAdsBlocked = newTotal,
+                tabs = if (perTabDeltas.isEmpty()) {
+                    state.tabs
+                } else {
+                    state.tabs.map { tab ->
+                        val inc = perTabDeltas[tab.id] ?: 0
+                        if (inc > 0) tab.copy(blockedAdsCount = tab.blockedAdsCount + inc) else tab
+                    }
+                }
+            )
         }
     }
 
@@ -1347,6 +1539,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        adFlushJob?.cancel()
         updateCheckJob?.cancel()
         updateDownloadJob?.cancel()
         splashDismissJob?.cancel()
@@ -1356,15 +1549,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         runCatching { appContext.unregisterReceiver(downloadCompleteReceiver) }
         if (prefs.autoClearOnExit) {
             prefs.hasPendingExitCleanup = false
-            runCatching {
-                CookieManager.getInstance().removeSessionCookies(null)
-                WebStorage.getInstance().deleteAllData()
-            }
-            webViewPool.destroyAll(clearIncognito = true)
-            WebViewPoolManager.pruneDirectoriesToMaxBytes(
-                listOf(File(appContext.cacheDir, "WebView"), File(appContext.cacheDir, "http_cache")),
-                maxBytes = 0L
-            )
+            performCleanupWorkSyncOrAsync(clearToast = false)
         } else {
             webViewPool.destroyAll(clearIncognito = true)
         }

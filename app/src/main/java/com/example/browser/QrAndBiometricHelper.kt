@@ -11,12 +11,19 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
+import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
+import java.nio.ByteBuffer
 
 object QrCodeUtils {
+
+    private val qrDecodeHints: Map<DecodeHintType, Any> = mapOf(
+        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+        DecodeHintType.TRY_HARDER to true
+    )
 
     fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
         if (content.isBlank() || sizePx <= 0) return null
@@ -35,17 +42,53 @@ object QrCodeUtils {
         }.getOrNull()
     }
 
+    fun decodeQrFromYuvBuffer(
+        buffer: ByteBuffer,
+        rowStride: Int,
+        pixelStride: Int,
+        width: Int,
+        height: Int
+    ): String? {
+        if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return null
+        return runCatching {
+            val dup = buffer.duplicate()
+            dup.rewind()
+            val remaining = dup.remaining()
+            if (remaining <= 0) return null
+            val rawBytes = ByteArray(remaining)
+            dup.get(rawBytes)
+            decodeQrFromYuv(
+                yPlaneBytes = rawBytes,
+                rowStride = rowStride,
+                width = width,
+                height = height,
+                pixelStride = pixelStride
+            )
+        }.getOrNull()
+    }
+
     fun decodeQrFromYuv(
         yPlaneBytes: ByteArray,
         rowStride: Int,
         width: Int,
-        height: Int
+        height: Int,
+        pixelStride: Int = 1
     ): String? {
-        if (width <= 0 || height <= 0 || yPlaneBytes.isEmpty()) return null
+        if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0 || yPlaneBytes.isEmpty()) {
+            return null
+        }
         return runCatching {
+            val tightY = unpackYPlaneTightly(
+                yPlaneBytes = yPlaneBytes,
+                rowStride = rowStride,
+                pixelStride = pixelStride,
+                width = width,
+                height = height
+            ) ?: return null
+
             val source = PlanarYUVLuminanceSource(
-                yPlaneBytes,
-                rowStride,
+                tightY,
+                width,
                 height,
                 0,
                 0,
@@ -53,9 +96,50 @@ object QrCodeUtils {
                 height,
                 false
             )
-            val bitmap = BinaryBitmap(HybridBinarizer(source))
-            MultiFormatReader().decode(bitmap).text?.takeIf { it.isNotBlank() }
+            val reader = QRCodeReader()
+            val normal = runCatching {
+                reader.decode(BinaryBitmap(HybridBinarizer(source)), qrDecodeHints).text
+            }.getOrNull()
+            if (!normal.isNullOrBlank()) return normal
+
+            reader.reset()
+            val inverted = runCatching {
+                reader.decode(BinaryBitmap(HybridBinarizer(source.invert())), qrDecodeHints).text
+            }.getOrNull()
+            inverted?.takeIf { it.isNotBlank() }
         }.getOrNull()
+    }
+
+    internal fun unpackYPlaneTightly(
+        yPlaneBytes: ByteArray,
+        rowStride: Int,
+        pixelStride: Int,
+        width: Int,
+        height: Int
+    ): ByteArray? {
+        if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return null
+        val requiredLastIndex = (height - 1) * rowStride + (width - 1) * pixelStride
+        if (requiredLastIndex >= yPlaneBytes.size) return null
+
+        if (pixelStride == 1 && rowStride == width && yPlaneBytes.size >= width * height) {
+            return if (yPlaneBytes.size == width * height) yPlaneBytes else yPlaneBytes.copyOf(width * height)
+        }
+
+        val tight = ByteArray(width * height)
+        if (pixelStride == 1) {
+            for (y in 0 until height) {
+                System.arraycopy(yPlaneBytes, y * rowStride, tight, y * width, width)
+            }
+        } else {
+            for (y in 0 until height) {
+                val srcRow = y * rowStride
+                val dstRow = y * width
+                for (x in 0 until width) {
+                    tight[dstRow + x] = yPlaneBytes[srcRow + x * pixelStride]
+                }
+            }
+        }
+        return tight
     }
 }
 

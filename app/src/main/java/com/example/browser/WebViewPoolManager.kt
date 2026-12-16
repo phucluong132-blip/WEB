@@ -66,6 +66,8 @@ class WebViewPoolManager(
     private val isCookieBannerBlockEnabledProvider: () -> Boolean = { true },
     private val textZoomPercentProvider: () -> Int = { 100 },
     private val isForceZoomEnabledProvider: () -> Boolean = { true },
+    private val isHttpsOnlyEnabledProvider: () -> Boolean = { true },
+    private val isBlockThirdPartyCookiesProvider: () -> Boolean = { true },
     private val callbacks: WebViewEventCallbacks
 ) {
     private val appContext: Context = context.applicationContext
@@ -81,9 +83,14 @@ class WebViewPoolManager(
     private val currentHosts = HashMap<String, String?>()
     private val incognitoTabIds = HashSet<String>()
     private val videoPlayingByTab = HashMap<String, Boolean>()
+    private val upgradedHttpsFallbackHosts = HashSet<String>()
+    private val recentlyUpgradedHosts = HashMap<String, Long>()
 
     @Volatile
     private var lastCacheCheckMs: Long = 0L
+
+    @Volatile
+    private var engineWarmedUp: Boolean = false
 
     private val pool = object : LinkedHashMap<String, WebView>(maxPooledViews + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebView>): Boolean {
@@ -104,6 +111,15 @@ class WebViewPoolManager(
         }
     }
 
+    fun warmUpEngine() {
+        if (engineWarmedUp) return
+        engineWarmedUp = true
+        runCatching {
+            CookieManager.getInstance().setAcceptCookie(true)
+            cleanMobileUserAgent
+        }
+    }
+
     fun getOrCreateWebView(tab: BrowserTab): WebView {
         if (tab.isIncognito) {
             incognitoTabIds.add(tab.id)
@@ -115,17 +131,23 @@ class WebViewPoolManager(
             applyDesktopModeIfNeeded(existing, tab.id, tab.isDesktopMode)
             updateCacheMode(existing, tab.isIncognito)
             applyDataSaverSettings(existing.settings, isDataSaverEnabledProvider())
-            existing.settings.textZoom = textZoomPercentProvider()
+            if (existing.settings.textZoom != textZoomPercentProvider()) {
+                existing.settings.textZoom = textZoomPercentProvider()
+            }
             existing.settings.javaScriptCanOpenWindowsAutomatically = !isAdBlockEnabledProvider()
             existing.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
-            existing.visibility = View.VISIBLE
-            existing.onResume()
-            existing.resumeTimers()
+            CookieManager.getInstance().setAcceptThirdPartyCookies(
+                existing,
+                !tab.isIncognito && !isBlockThirdPartyCookiesProvider()
+            )
+            if (existing.visibility != View.VISIBLE) {
+                existing.visibility = View.VISIBLE
+            }
             if (!tab.isHome && tab.url.isNotBlank() && existing.url.isNullOrBlank()) {
                 val saved = savedStates.remove(tab.id)
                 val restored = saved != null && existing.restoreState(saved) != null
                 if (!restored) {
-                    existing.loadUrl(tab.url)
+                    loadUrlOnWebView(existing, tab.url)
                 }
             }
             return existing
@@ -138,7 +160,7 @@ class WebViewPoolManager(
         val restored = saved != null && webView.restoreState(saved) != null
         if (!restored && tab.url.isNotBlank() && !tab.isHome) {
             webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
-            webView.loadUrl(tab.url)
+            loadUrlOnWebView(webView, tab.url)
         }
         return webView
     }
@@ -150,12 +172,23 @@ class WebViewPoolManager(
     fun loadUrl(tab: BrowserTab, url: String) {
         val webView = getOrCreateWebView(tab)
         updateCacheMode(webView, tab.isIncognito)
+        applyDataSaverSettings(webView.settings, isDataSaverEnabledProvider())
         webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(url)
         currentHosts[tab.id] = runCatching { Uri.parse(url).host }.getOrNull()
         videoPlayingByTab[tab.id] = false
         webView.onResume()
         webView.resumeTimers()
-        webView.loadUrl(url)
+        loadUrlOnWebView(webView, url)
+    }
+
+    private fun loadUrlOnWebView(webView: WebView, url: String) {
+        if (isAdBlockEnabledProvider() &&
+            (url.startsWith("http://", true) || url.startsWith("https://", true))
+        ) {
+            webView.loadUrl(url, mapOf("DNT" to "1", "Sec-GPC" to "1"))
+        } else {
+            webView.loadUrl(url)
+        }
     }
 
     fun pauseInactiveExcept(activeTabId: String?) {
@@ -305,6 +338,15 @@ class WebViewPoolManager(
         }
     }
 
+    fun applyThirdPartyCookiePolicyToAll(blockThirdParty: Boolean) {
+        val cm = CookieManager.getInstance()
+        pool.forEach { (tabId, webView) ->
+            val isIncog = incognitoTabIds.contains(tabId)
+            cm.setAcceptThirdPartyCookies(webView, !isIncog && !blockThirdParty)
+        }
+        runCatching { cm.flush() }
+    }
+
     fun applyTextZoomToAll(percent: Int) {
         val safePercent = percent.coerceIn(80, 150)
         pool.values.forEach { webView ->
@@ -451,7 +493,8 @@ class WebViewPoolManager(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // Keep default LAYER_TYPE_NONE so Chromium renders tiles & images directly via window hardware acceleration
+            setLayerType(View.LAYER_TYPE_NONE, null)
             isScrollbarFadingEnabled = true
             scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         }
@@ -461,6 +504,8 @@ class WebViewPoolManager(
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = !isAdBlockEnabledProvider()
         settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
+        settings.databaseEnabled = !tab.isIncognito
         settings.setGeolocationEnabled(false)
         @Suppress("DEPRECATION")
         settings.saveFormData = false
@@ -479,14 +524,17 @@ class WebViewPoolManager(
             settings.safeBrowsingEnabled = true
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            settings.offscreenPreRaster = false
+            settings.offscreenPreRaster = true
         }
 
         updateCacheMode(webView, tab.isIncognito)
         applyDesktopModeIfNeeded(webView, tab.id, tab.isDesktopMode)
 
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !tab.isIncognito)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(
+            webView,
+            !tab.isIncognito && !isBlockThirdPartyCookiesProvider()
+        )
 
         webView.addJavascriptInterface(
             object {
@@ -632,6 +680,19 @@ class WebViewPoolManager(
                         callbacks.onAdBlocked(tab.id)
                         return true
                     }
+                    val host = targetUri.host?.lowercase().orEmpty()
+                    if (scheme == "http" &&
+                        request.isForMainFrame &&
+                        isHttpsOnlyEnabledProvider() &&
+                        !upgradedHttpsFallbackHosts.contains(host)
+                    ) {
+                        val upgraded = UrlUtils.upgradeToHttpsIfNeeded(urlString)
+                        if (upgraded != urlString) {
+                            recentlyUpgradedHosts[host] = System.currentTimeMillis()
+                            view?.post { loadUrlOnWebView(view, upgraded) }
+                            return true
+                        }
+                    }
                     if (request.isForMainFrame && AdBlocker.isDownloadableFileUrl(urlString)) {
                         val mime = AdBlocker.guessDownloadMimeType(urlString) ?: "application/octet-stream"
                         callbacks.onDownloadRequested(
@@ -731,6 +792,20 @@ class WebViewPoolManager(
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
+                    val reqUrl = request.url?.toString().orEmpty()
+                    val host = request.url?.host?.lowercase().orEmpty()
+                    val upgradedAt = recentlyUpgradedHosts.remove(host)
+                    if (reqUrl.startsWith("https://", true) &&
+                        upgradedAt != null &&
+                        System.currentTimeMillis() - upgradedAt < 8000L &&
+                        view != null
+                    ) {
+                        // Site does not support HTTPS: fall back cleanly to HTTP once for this host
+                        upgradedHttpsFallbackHosts.add(host)
+                        val httpUrl = "http://" + reqUrl.substring(8)
+                        view.post { view.loadUrl(httpUrl) }
+                        return
+                    }
                     callbacks.onMainFrameLoadError(tab.id)
                 }
             }

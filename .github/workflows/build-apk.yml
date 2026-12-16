@@ -76,8 +76,8 @@ jobs:
 
       - name: Build APK & Generate Update Manifest
         run: |
-          MINOR_PATCH=$((1 + GITHUB_RUN_NUMBER))
-          VERSION_CODE=$((151 + GITHUB_RUN_NUMBER))
+          MINOR_PATCH=$((2 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((152 + GITHUB_RUN_NUMBER))
           VERSION_NAME="1.5.${MINOR_PATCH}"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "Building Velo APK versionCode=$VERSION_CODE versionName=$VERSION_NAME"
@@ -87,10 +87,10 @@ jobs:
             "versionCode": $VERSION_CODE,
             "versionName": "$VERSION_NAME",
             "changelog": [
-              "Kiểm toán toàn diện vòng đời WebView, tách cookie ẩn danh không mất phiên tab thường",
-              "Sửa lỗi PiP khi tạm dừng, đảm bảo thoát video toàn màn hình khôi phục thanh công cụ mượt mà",
-              "Bảo vệ bộ lọc Cookie Banner tránh ẩn nhầm nội dung chính & fallback sinh trắc học an toàn",
-              "Tương thích Scoped Storage Android 10-16 cho tải xuống và lưu trang ngoại tuyến"
+              "Sửa lỗi văng app khi mở trình quét QR, hỗ trợ YUV stride an toàn trên mọi thiết bị",
+              "Tối ưu tốc độ tải trang, hiển thị ảnh tức thì & làm nóng WebView sớm",
+              "Thiết kế lại Menu 3 chấm gọn gàng, Trình quản lý Tab vuốt đóng & Mở lại tab vừa đóng",
+              "Thêm chỉ dùng HTTPS, chặn Cookie bên thứ 3, hộp thoại Xóa dữ liệu & hiệu ứng chuyển mượt mà"
             ],
             "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
           }

@@ -77,6 +77,27 @@ fun BottomBrowserBar(
     val currentSwipeHandler by rememberUpdatedState(onSwipeAdjacentTab)
     var accumulatedDrag by remember { mutableFloatStateOf(0f) }
 
+    val pillColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (activeTab.isIncognito) {
+            IncognitoPrimaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+        },
+        label = "bottom_pill_color"
+    )
+    val pillBorderColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (activeTab.isIncognito) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+        },
+        label = "bottom_pill_border"
+    )
+    val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = (activeTab.progress.coerceIn(5, 100)) / 100f,
+        label = "page_progress_anim"
+    )
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
@@ -88,10 +109,10 @@ fun BottomBrowserBar(
         ) {
             if (!activeTab.isHome && activeTab.isLoading) {
                 LinearProgressIndicator(
-                    progress = { (activeTab.progress.coerceIn(5, 100)) / 100f },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp),
+                        .height(2.5.dp),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
@@ -160,22 +181,14 @@ fun BottomBrowserBar(
 
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (activeTab.isIncognito) {
-                        IncognitoPrimaryContainer.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                    },
+                    color = pillColor,
                     border = BorderStroke(
                         width = if (activeTab.isIncognito) 1.dp else 0.75.dp,
-                        color = if (activeTab.isIncognito) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                        }
+                        color = pillBorderColor
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(44.dp)
                         .clip(RoundedCornerShape(50))
                         .pointerInput(activeTab.id) {
                             detectHorizontalDragGestures(
@@ -200,7 +213,7 @@ fun BottomBrowserBar(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 12.dp, end = 4.dp),
+                            .padding(start = 12.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -232,7 +245,7 @@ fun BottomBrowserBar(
                         IconButton(
                             onClick = onQrScanClick,
                             modifier = Modifier
-                                .size(34.dp)
+                                .minimumInteractiveComponentSize()
                                 .testTag("bottom_qr_scan_button")
                         ) {
                             Icon(

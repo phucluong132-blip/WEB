@@ -62,6 +62,14 @@ class BrowserPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_PENDING_EXIT_CLEANUP, false)
         set(value) = prefs.edit().putBoolean(KEY_PENDING_EXIT_CLEANUP, value).apply()
 
+    var isHttpsOnlyEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HTTPS_ONLY, true)
+        set(value) = prefs.edit().putBoolean(KEY_HTTPS_ONLY, value).apply()
+
+    var isBlockThirdPartyCookiesEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, true)
+        set(value) = prefs.edit().putBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, value).apply()
+
     private companion object {
         const val KEY_AD_BLOCK = "ad_block_enabled"
         const val KEY_ADS_BLOCKED_TOTAL = "ads_blocked_total"
@@ -74,6 +82,8 @@ class BrowserPreferences(context: Context) {
         const val KEY_INCOGNITO_LOCK = "incognito_lock_enabled"
         const val KEY_AUTO_CLEAR_ON_EXIT = "auto_clear_on_exit"
         const val KEY_PENDING_EXIT_CLEANUP = "pending_exit_cleanup"
+        const val KEY_HTTPS_ONLY = "https_only_enabled"
+        const val KEY_BLOCK_THIRD_PARTY_COOKIES = "block_third_party_cookies_enabled"
     }
 }
 

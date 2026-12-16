@@ -308,6 +308,12 @@ fun QrScannerSheet(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val hasCameraHardware = remember(context) {
+        runCatching {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        }.getOrDefault(false)
+    }
+
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -315,8 +321,12 @@ fun QrScannerSheet(
         )
     }
     var torchEnabled by remember { mutableStateOf(false) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
-    var alreadyScanned by remember { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    var retryToken by remember { mutableStateOf(0) }
+
+    val hasScanned = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -324,15 +334,119 @@ fun QrScannerSheet(
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+    LaunchedEffect(hasCameraHardware) {
+        if (hasCameraHardware && !hasCameraPermission) {
+            runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                .onFailure { cameraError = "Không thể mở hộp thoại xin quyền Camera." }
         }
     }
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
+    val previewView = remember(context) {
+        runCatching {
+            PreviewView(context).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+            }
+        }.getOrNull()
+    }
+
+    if (hasCameraHardware && hasCameraPermission && previewView != null) {
+        DisposableEffect(lifecycleOwner, previewView, retryToken) {
+            val analysisExecutor = Executors.newSingleThreadExecutor()
+            val disposed = java.util.concurrent.atomic.AtomicBoolean(false)
+            var boundProvider: ProcessCameraProvider? = null
+            cameraError = null
+
+            runCatching {
+                val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+                cameraProviderFuture.addListener(
+                    {
+                        if (disposed.get()) return@addListener
+                        runCatching {
+                            val cameraProvider = cameraProviderFuture.get()
+                            boundProvider = cameraProvider
+
+                            val selector = when {
+                                runCatching { cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) ->
+                                    CameraSelector.DEFAULT_BACK_CAMERA
+                                runCatching { cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) ->
+                                    CameraSelector.DEFAULT_FRONT_CAMERA
+                                else -> null
+                            }
+
+                            if (selector == null) {
+                                cameraError = "Không tìm thấy camera khả dụng trên thiết bị."
+                                return@addListener
+                            }
+
+                            val preview = Preview.Builder().build().apply {
+                                surfaceProvider = previewView.surfaceProvider
+                            }
+                            val analysis = ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                                .apply {
+                                    setAnalyzer(analysisExecutor) { imageProxy ->
+                                        try {
+                                            if (disposed.get() || hasScanned.get()) {
+                                                return@setAnalyzer
+                                            }
+                                            val yPlane = imageProxy.planes.firstOrNull() ?: return@setAnalyzer
+                                            val decoded = QrCodeUtils.decodeQrFromYuvBuffer(
+                                                buffer = yPlane.buffer,
+                                                rowStride = yPlane.rowStride,
+                                                pixelStride = yPlane.pixelStride,
+                                                width = imageProxy.width,
+                                                height = imageProxy.height
+                                            )
+                                            if (!decoded.isNullOrBlank() && hasScanned.compareAndSet(false, true)) {
+                                                previewView.post {
+                                                    if (!disposed.get()) {
+                                                        onQrScanned(decoded)
+                                                    }
+                                                }
+                                            }
+                                        } catch (_: Throwable) {
+                                            // Prevent background frame decode exception from crashing app
+                                        } finally {
+                                            runCatching { imageProxy.close() }
+                                        }
+                                    }
+                                }
+
+                            cameraProvider.unbindAll()
+                            val cam = cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                analysis
+                            )
+                            activeCamera = cam
+                            hasFlashUnit = runCatching { cam.cameraInfo.hasFlashUnit() }.getOrDefault(false)
+                        }.onFailure { err ->
+                            cameraError = "Không thể khởi động camera (${err.localizedMessage ?: "lỗi thiết bị"})."
+                        }
+                    },
+                    ContextCompat.getMainExecutor(context)
+                )
+            }.onFailure { err ->
+                cameraError = "Không thể kết nối dịch vụ Camera (${err.localizedMessage ?: "lỗi thiết bị"})."
+            }
+
+            onDispose {
+                disposed.set(true)
+                runCatching {
+                    if (torchEnabled) {
+                        activeCamera?.cameraControl?.enableTorch(false)
+                    }
+                }
+                activeCamera = null
+                hasFlashUnit = false
+                torchEnabled = false
+                runCatching { boundProvider?.unbindAll() }
+                runCatching { analysisExecutor.shutdownNow() }
+            }
+        }
     }
 
     Surface(
@@ -340,106 +454,48 @@ fun QrScannerSheet(
         modifier = modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (hasCameraPermission) {
-                AndroidView(
-                    factory = { ctx ->
-                        val previewView = PreviewView(ctx)
-                        val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                        cameraProviderFuture.addListener(
-                            {
-                                val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull()
-                                    ?: return@addListener
-                                val preview = Preview.Builder().build().apply {
-                                    surfaceProvider = previewView.surfaceProvider
-                                }
-                                val analysis = ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-                                    .apply {
-                                        setAnalyzer(analysisExecutor) { imageProxy ->
-                                            if (alreadyScanned) {
-                                                imageProxy.close()
-                                                return@setAnalyzer
-                                            }
-                                            val yPlane = imageProxy.planes.firstOrNull()
-                                            if (yPlane != null) {
-                                                val buffer = yPlane.buffer
-                                                val bytes = ByteArray(buffer.remaining())
-                                                buffer.get(bytes)
-                                                val decoded = QrCodeUtils.decodeQrFromYuv(
-                                                    yPlaneBytes = bytes,
-                                                    rowStride = yPlane.rowStride,
-                                                    width = imageProxy.width,
-                                                    height = imageProxy.height
-                                                )
-                                                if (!decoded.isNullOrBlank()) {
-                                                    alreadyScanned = true
-                                                    previewView.post { onQrScanned(decoded) }
-                                                }
-                                            }
-                                            imageProxy.close()
-                                        }
-                                    }
-                                runCatching {
-                                    cameraProvider.unbindAll()
-                                    activeCamera = cameraProvider.bindToLifecycle(
-                                        lifecycleOwner,
-                                        CameraSelector.DEFAULT_BACK_CAMERA,
-                                        preview,
-                                        analysis
-                                    )
-                                }
-                            },
-                            ContextCompat.getMainExecutor(ctx)
-                        )
-                        previewView
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+            when {
+                !hasCameraHardware -> {
+                    QrFallbackMessage(
+                        title = "Thiết bị không hỗ trợ Camera",
+                        subtitle = "Velo không phát hiện camera trên thiết bị này để quét mã QR.",
+                        actionLabel = null,
+                        onAction = null
+                    )
+                }
 
-                // Viewfinder Overlay
-                Box(
-                    modifier = Modifier
-                        .size(240.dp)
-                        .align(Alignment.Center)
-                        .border(2.5.dp, Color.White, RoundedCornerShape(22.dp))
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(56.dp)
+                !hasCameraPermission -> {
+                    QrFallbackMessage(
+                        title = "Cần quyền Camera để quét mã QR",
+                        subtitle = "Velo chỉ dùng camera khi bạn mở màn hình quét mã QR.",
+                        actionLabel = "Cấp quyền Camera",
+                        onAction = {
+                            runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                        }
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Cần quyền Camera để quét mã QR",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
+                }
+
+                cameraError != null || previewView == null -> {
+                    QrFallbackMessage(
+                        title = "Không thể mở máy ảnh",
+                        subtitle = cameraError ?: "Vui lòng kiểm tra xem ứng dụng khác có đang dùng camera không.",
+                        actionLabel = "Thử lại",
+                        onAction = { retryToken += 1 }
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Velo chỉ dùng camera khi bạn mở màn hình quét mã QR.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.78f),
-                        textAlign = TextAlign.Center
+                }
+
+                else -> {
+                    AndroidView(
+                        factory = { previewView },
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Button(
-                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Cấp quyền Camera")
-                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(240.dp)
+                            .align(Alignment.Center)
+                            .border(2.5.dp, Color.White, RoundedCornerShape(22.dp))
+                    )
                 }
             }
 
@@ -466,12 +522,17 @@ fun QrScannerSheet(
                     )
                 }
 
-                if (hasCameraPermission) {
+                if (hasCameraPermission && hasFlashUnit && cameraError == null) {
                     IconButton(
                         onClick = {
                             val next = !torchEnabled
-                            torchEnabled = next
-                            activeCamera?.cameraControl?.enableTorch(next)
+                            val ok = runCatching {
+                                activeCamera?.cameraControl?.enableTorch(next)
+                                true
+                            }.getOrDefault(false)
+                            if (ok) {
+                                torchEnabled = next
+                            }
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -487,7 +548,7 @@ fun QrScannerSheet(
                 }
             }
 
-            if (hasCameraPermission) {
+            if (hasCameraHardware && hasCameraPermission && cameraError == null && previewView != null) {
                 Text(
                     text = "Đưa mã QR vào khung hình để mở liên kết",
                     style = MaterialTheme.typography.bodyMedium,
@@ -499,6 +560,53 @@ fun QrScannerSheet(
                         .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
                         .padding(horizontal = 18.dp, vertical = 8.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QrFallbackMessage(
+    title: String,
+    subtitle: String,
+    actionLabel: String?,
+    onAction: (() -> Unit)?
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.QrCodeScanner,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.78f),
+            textAlign = TextAlign.Center
+        )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(
+                onClick = onAction,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text(actionLabel)
             }
         }
     }

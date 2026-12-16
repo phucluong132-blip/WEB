@@ -291,26 +291,36 @@ object AdBlocker {
                     style.textContent = '#onetrust-banner-sdk, #onetrust-consent-sdk, #CybotCookiebotDialog, .cc-window, .qc-cmp2-container, .fc-consent-root { display: none !important; visibility: hidden !important; pointer-events: none !important; height: 0 !important; }';
                     (document.head || document.documentElement).appendChild(style);
                 }
-                var candidates = document.querySelectorAll('[id*="cookie-consent" i], [id*="cookie-banner" i], [id*="cookie-notice" i], [class*="cookie-consent" i], [class*="cookie-banner" i], [class*="cookie-notice" i], [aria-label*="cookie consent" i]');
-                for (var i = 0; i < candidates.length; i++) {
-                    var el = candidates[i];
-                    var tag = el.tagName ? el.tagName.toLowerCase() : '';
-                    if (tag === 'html' || tag === 'body' || tag === 'main' || tag === 'article' || tag === 'section') continue;
-                    if (el.querySelector('main, article')) continue;
-                    var cs = getComputedStyle(el);
-                    var role = (el.getAttribute('role') || '').toLowerCase();
-                    if (cs.position === 'fixed' || cs.position === 'sticky' || role === 'dialog' || role === 'alertdialog') {
-                        el.style.setProperty('display', 'none', 'important');
-                        el.style.setProperty('visibility', 'hidden', 'important');
-                        el.style.setProperty('pointer-events', 'none', 'important');
-                    }
-                }
-                if (document.body && getComputedStyle(document.body).overflow === 'hidden') {
-                    var blockers = document.querySelectorAll('#onetrust-consent-sdk, #CybotCookiebotDialog, .qc-cmp2-container, .fc-consent-root');
-                    if (blockers.length > 0) {
-                        document.documentElement.style.setProperty('overflow', 'auto', 'important');
-                        document.body.style.setProperty('overflow', 'auto', 'important');
-                    }
+                var runCleanup = function() {
+                    try {
+                        var candidates = document.querySelectorAll('[id*="cookie-consent" i], [id*="cookie-banner" i], [id*="cookie-notice" i], [class*="cookie-consent" i], [class*="cookie-banner" i], [class*="cookie-notice" i], [aria-label*="cookie consent" i]');
+                        for (var i = 0; i < candidates.length; i++) {
+                            var el = candidates[i];
+                            var tag = el.tagName ? el.tagName.toLowerCase() : '';
+                            if (tag === 'html' || tag === 'body' || tag === 'main' || tag === 'article' || tag === 'section') continue;
+                            if (el.querySelector('main, article')) continue;
+                            var cs = getComputedStyle(el);
+                            var role = (el.getAttribute('role') || '').toLowerCase();
+                            if (cs.position === 'fixed' || cs.position === 'sticky' || role === 'dialog' || role === 'alertdialog') {
+                                el.style.setProperty('display', 'none', 'important');
+                                el.style.setProperty('visibility', 'hidden', 'important');
+                                el.style.setProperty('pointer-events', 'none', 'important');
+                            }
+                        }
+                        if (document.body && getComputedStyle(document.body).overflow === 'hidden') {
+                            var blockers = document.querySelectorAll('#onetrust-consent-sdk, #CybotCookiebotDialog, .qc-cmp2-container, .fc-consent-root');
+                            if (blockers.length > 0) {
+                                document.documentElement.style.setProperty('overflow', 'auto', 'important');
+                                document.body.style.setProperty('overflow', 'auto', 'important');
+                            }
+                        }
+                    } catch (e) {}
+                };
+                runCleanup();
+                if (!window.__veloCookieTimerScheduled) {
+                    window.__veloCookieTimerScheduled = true;
+                    setTimeout(runCleanup, 800);
+                    setTimeout(runCleanup, 2000);
                 }
             } catch (e) {}
         })();
@@ -411,6 +421,24 @@ object UrlUtils {
     }
 
     fun isHttps(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
+
+    fun upgradeToHttpsIfNeeded(url: String): String {
+        if (!url.startsWith("http://", ignoreCase = true)) return url
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isBlank() || isLocalOrPrivateHost(host)) return url
+        return "https://" + url.substring(7)
+    }
+
+    private fun isLocalOrPrivateHost(host: String): Boolean {
+        if (host == "localhost" || host == "127.0.0.1" || host.endsWith(".local")) return true
+        if (host.startsWith("10.") || host.startsWith("192.168.")) return true
+        if (host.startsWith("172.")) {
+            val secondOctet = host.removePrefix("172.").substringBefore('.').toIntOrNull()
+            if (secondOctet != null && secondOctet in 16..31) return true
+        }
+        return false
+    }
 
     fun isLikelyQuery(input: String): Boolean {
         val trimmed = input.trim()

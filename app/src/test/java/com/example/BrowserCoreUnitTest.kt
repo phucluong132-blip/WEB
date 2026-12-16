@@ -267,4 +267,48 @@ class BrowserCoreUnitTest {
             )
         )
     }
+
+    @Test
+    fun qrCodeUtils_unpacksStridedYuvAndDecodesGeneratedQrSafely() {
+        val size = 120
+        val bmp = QrCodeUtils.generateQrBitmap("https://velo.browser/qr-test", sizePx = size)
+        assertNotNull(bmp)
+        val bitmap = bmp!!
+
+        // Convert bitmap to strided Y plane (rowStride = width + 24 padding bytes per row)
+        val rowStride = size + 24
+        val stridedY = ByteArray(rowStride * size) { 0x7F }
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val pixel = bitmap.getPixel(x, y)
+                val lum = ((pixel shr 16) and 0xFF)
+                stridedY[y * rowStride + x] = lum.toByte()
+            }
+        }
+
+        val decoded = QrCodeUtils.decodeQrFromYuv(
+            yPlaneBytes = stridedY,
+            rowStride = rowStride,
+            width = size,
+            height = size,
+            pixelStride = 1
+        )
+        assertEquals("https://velo.browser/qr-test", decoded)
+
+        // Short/corrupted YUV buffer must safely return null instead of crashing
+        val undersized = ByteArray(10)
+        assertNull(QrCodeUtils.unpackYPlaneTightly(undersized, rowStride = 200, pixelStride = 1, width = 100, height = 100))
+        assertNull(QrCodeUtils.decodeQrFromYuv(undersized, rowStride = 200, width = 100, height = 100))
+    }
+
+    @Test
+    fun urlUtils_upgradesPublicHttpToHttpsButSkipsLocalHosts() {
+        assertEquals("https://example.com/news?a=1", UrlUtils.upgradeToHttpsIfNeeded("http://example.com/news?a=1"))
+        assertEquals("https://already-secure.org/path", UrlUtils.upgradeToHttpsIfNeeded("https://already-secure.org/path"))
+        assertEquals("http://localhost:8080/dev", UrlUtils.upgradeToHttpsIfNeeded("http://localhost:8080/dev"))
+        assertEquals("http://127.0.0.1:3000/", UrlUtils.upgradeToHttpsIfNeeded("http://127.0.0.1:3000/"))
+        assertEquals("http://192.168.1.1/admin", UrlUtils.upgradeToHttpsIfNeeded("http://192.168.1.1/admin"))
+        assertEquals("http://10.0.2.2:8080/", UrlUtils.upgradeToHttpsIfNeeded("http://10.0.2.2:8080/"))
+        assertEquals("http://172.16.0.5/router", UrlUtils.upgradeToHttpsIfNeeded("http://172.16.0.5/router"))
+    }
 }

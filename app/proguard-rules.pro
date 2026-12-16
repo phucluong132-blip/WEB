@@ -28,9 +28,12 @@
 -keep class com.example.browser.ReaderBlock { *; }
 -keep class com.example.browser.ReaderBlock$** { *; }
 
-# BiometricPrompt & ZXing
+# BiometricPrompt, CameraX & ZXing
 -keep class androidx.biometric.** { *; }
 -dontwarn androidx.biometric.**
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
+-keep class com.google.zxing.** { *; }
 -dontwarn com.google.zxing.**
 
 # Keep FileProvider & AndroidX core startup classes

@@ -22,6 +22,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,15 +74,16 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.components.BookmarksScreen
 import com.example.ui.components.BottomBrowserBar
 import com.example.ui.components.BrowserMenuSheet
+import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.DownloadsScreen
 import com.example.ui.components.FindInPageBar
 import com.example.ui.components.HistoryScreen
 import com.example.ui.components.HomeScreen
 import com.example.ui.components.IncognitoPrivacyLockOverlay
 import com.example.ui.components.IncognitoSplashOverlay
-import com.example.ui.components.IncognitoTopStatusBar
 import com.example.ui.components.LinkContextMenuDialog
 import com.example.ui.components.OmniboxSheet
+import com.example.ui.components.PageSecurityInfoDialog
 import com.example.ui.components.QrScannerSheet
 import com.example.ui.components.ReaderModeScreen
 import com.example.ui.components.ShareLinkDialog
@@ -178,6 +189,19 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            var autoPromptedForCurrentLock by remember { mutableStateOf(false) }
+
+            LaunchedEffect(uiState.isIncognitoPrivacyLocked) {
+                if (!uiState.isIncognitoPrivacyLocked) {
+                    autoPromptedForCurrentLock = false
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(250L)
+                viewModel.warmUpWebViewEngine()
+            }
+
             LaunchedEffect(uiState.pendingAutoInstallFile) {
                 val apkFile = uiState.pendingAutoInstallFile ?: return@LaunchedEffect
                 viewModel.consumePendingAutoInstall()
@@ -206,6 +230,14 @@ class MainActivity : FragmentActivity() {
                         Lifecycle.Event.ON_RESUME -> {
                             canInstallPackages = AppUpdater.canRequestPackageInstalls(context)
                             viewModel.onAppResumed()
+                            val snapshot = viewModel.uiState.value
+                            if (snapshot.isIncognitoPrivacyLocked &&
+                                snapshot.isIncognitoLockEnabled &&
+                                !autoPromptedForCurrentLock
+                            ) {
+                                autoPromptedForCurrentLock = true
+                                triggerIncognitoUnlock()
+                            }
                         }
                         else -> Unit
                     }
@@ -269,65 +301,73 @@ class MainActivity : FragmentActivity() {
                                 .fillMaxSize()
                                 .imePadding()
                         ) {
-                            if (activeTab.isIncognito && !isInPipMode && customVideoView == null) {
-                                IncognitoTopStatusBar(
-                                    incognitoTabCount = uiState.tabs.count { it.isIncognito },
-                                    onWipeAllIncognito = viewModel::wipeAllIncognitoTabs
-                                )
-                            }
-
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
                             ) {
-                                if (activeTab.isHome) {
-                                    HomeScreen(
-                                        isIncognito = activeTab.isIncognito,
-                                        speedDials = speedDials,
-                                        onOpenSearch = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
-                                        onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
-                                        onSaveSpeedDial = viewModel::saveSpeedDial,
-                                        onDeleteSpeedDial = viewModel::deleteSpeedDial
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (!activeTab.isIncognito && !isInPipMode && customVideoView == null) {
-                                                    Modifier.statusBarsPadding()
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                    ) {
-                                        WebPageContainer(
-                                            activeTab = activeTab,
-                                            swipeRefreshEnabled = !isInPipMode && customVideoView == null,
-                                            viewModel = viewModel,
-                                            modifier = Modifier.fillMaxSize()
+                                Crossfade(
+                                    targetState = activeTab.isHome,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "home_web_crossfade"
+                                ) { showHome ->
+                                    if (showHome) {
+                                        HomeScreen(
+                                            isIncognito = activeTab.isIncognito,
+                                            speedDials = speedDials,
+                                            onOpenSearch = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
+                                            onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
+                                            onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
+                                            onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
+                                            onSaveSpeedDial = viewModel::saveSpeedDial,
+                                            onDeleteSpeedDial = viewModel::deleteSpeedDial
                                         )
-                                        if (uiState.isFindInPageVisible && !isInPipMode) {
-                                            FindInPageBar(
-                                                query = uiState.findQuery,
-                                                activeMatchIndex = uiState.findActiveMatchIndex,
-                                                totalMatches = uiState.findTotalMatches,
-                                                onQueryChange = viewModel::updateFindQuery,
-                                                onFindPrevious = { viewModel.findNextMatch(forward = false) },
-                                                onFindNext = { viewModel.findNextMatch(forward = true) },
-                                                onClose = viewModel::closeFindInPage,
-                                                modifier = Modifier.align(Alignment.TopCenter)
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (!isInPipMode && customVideoView == null) {
+                                                        Modifier.statusBarsPadding()
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                        ) {
+                                            WebPageContainer(
+                                                activeTab = activeTab,
+                                                swipeRefreshEnabled = !isInPipMode && customVideoView == null,
+                                                viewModel = viewModel,
+                                                modifier = Modifier.fillMaxSize()
                                             )
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = uiState.isFindInPageVisible && !isInPipMode,
+                                                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
+                                                exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 2 },
+                                                modifier = Modifier.align(Alignment.TopCenter)
+                                            ) {
+                                                FindInPageBar(
+                                                    query = uiState.findQuery,
+                                                    activeMatchIndex = uiState.findActiveMatchIndex,
+                                                    totalMatches = uiState.findTotalMatches,
+                                                    onQueryChange = viewModel::updateFindQuery,
+                                                    onFindPrevious = { viewModel.findNextMatch(forward = false) },
+                                                    onFindNext = { viewModel.findNextMatch(forward = true) },
+                                                    onClose = viewModel::closeFindInPage
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
 
-                            if (uiState.activeSheet == BrowserSheet.NONE &&
-                                !isImeVisible &&
-                                !isInPipMode &&
-                                customVideoView == null
+                            AnimatedVisibility(
+                                visible = uiState.activeSheet == BrowserSheet.NONE &&
+                                    !isImeVisible &&
+                                    !isInPipMode &&
+                                    customVideoView == null,
+                                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
+                                exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { it / 2 }
                             ) {
                                 BottomBrowserBar(
                                     activeTab = activeTab,
@@ -352,138 +392,161 @@ class MainActivity : FragmentActivity() {
                             )
                         }
 
-                        when (uiState.activeSheet) {
-                            BrowserSheet.TAB_SWITCHER -> {
-                                TabSwitcherSheet(
-                                    tabs = uiState.tabs,
-                                    activeTabId = uiState.activeTabId,
-                                    tabFilter = uiState.tabFilter,
-                                    onFilterChange = viewModel::setTabFilter,
-                                    onSelectTab = viewModel::selectTab,
-                                    onCloseTab = viewModel::closeTab,
-                                    onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
-                                    onCloseAllTabs = viewModel::closeAllTabs,
-                                    onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                        AnimatedContent(
+                            targetState = uiState.activeSheet,
+                            transitionSpec = {
+                                (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 16 }) togetherWith
+                                    fadeOut(tween(140))
+                            },
+                            label = "browser_sheet_transition"
+                        ) { sheet ->
+                            when (sheet) {
+                                BrowserSheet.TAB_SWITCHER -> {
+                                    TabSwitcherSheet(
+                                        tabs = uiState.tabs,
+                                        activeTabId = uiState.activeTabId,
+                                        tabFilter = uiState.tabFilter,
+                                        recentlyClosedTabs = uiState.recentlyClosedTabs,
+                                        onFilterChange = viewModel::setTabFilter,
+                                        onSelectTab = viewModel::selectTab,
+                                        onCloseTab = viewModel::closeTab,
+                                        onReopenLastClosed = viewModel::reopenLastClosedTab,
+                                        onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
+                                        onCloseAllTabs = viewModel::closeAllTabs,
+                                        onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.OMNIBOX -> {
-                                OmniboxSheet(
-                                    query = uiState.omniboxQuery,
-                                    searchEngine = uiState.searchEngine,
-                                    searchSuggestions = uiState.searchSuggestions,
-                                    historySuggestions = uiState.omniboxSuggestions,
-                                    recentHistory = history,
-                                    bookmarks = bookmarks,
-                                    isIncognito = activeTab.isIncognito,
-                                    onQueryChange = viewModel::updateOmniboxQuery,
-                                    onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
-                                    onSubmit = viewModel::navigateTo,
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                                BrowserSheet.OMNIBOX -> {
+                                    OmniboxSheet(
+                                        query = uiState.omniboxQuery,
+                                        searchEngine = uiState.searchEngine,
+                                        searchSuggestions = uiState.searchSuggestions,
+                                        historySuggestions = uiState.omniboxSuggestions,
+                                        recentHistory = history,
+                                        bookmarks = bookmarks,
+                                        isIncognito = activeTab.isIncognito,
+                                        onQueryChange = viewModel::updateOmniboxQuery,
+                                        onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
+                                        onSubmit = viewModel::navigateTo,
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.MENU -> {
-                                BrowserMenuSheet(
-                                    activeTab = activeTab,
-                                    themeMode = uiState.themeMode,
-                                    searchEngine = uiState.searchEngine,
-                                    textZoomPercent = uiState.textZoomPercent,
-                                    isBookmarked = isBookmarked,
-                                    isAdBlockEnabled = uiState.isAdBlockEnabled,
-                                    isDataSaverEnabled = uiState.isDataSaverEnabled,
-                                    isCookieBannerBlockEnabled = uiState.isCookieBannerBlockEnabled,
-                                    isForceZoomEnabled = uiState.isForceZoomEnabled,
-                                    isIncognitoLockEnabled = uiState.isIncognitoLockEnabled,
-                                    autoClearOnExit = uiState.autoClearOnExit,
-                                    totalAdsBlocked = uiState.totalAdsBlocked,
-                                    isCheckingUpdate = uiState.isCheckingUpdate,
-                                    onDismiss = viewModel::closeSheet,
-                                    onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
-                                    onSelectThemeMode = viewModel::setThemeMode,
-                                    onSelectSearchEngine = viewModel::setSearchEngine,
-                                    onChangeTextZoom = viewModel::setTextZoomPercent,
-                                    onToggleBookmark = viewModel::toggleBookmarkForCurrentPage,
-                                    onReload = viewModel::reloadOrStop,
-                                    onClearCacheAndReload = viewModel::clearCacheAndReloadActiveTab,
-                                    onOpenReaderMode = viewModel::openReaderMode,
-                                    onSaveOffline = viewModel::saveCurrentPageOffline,
-                                    onTranslatePage = viewModel::translateCurrentPageToVietnamese,
-                                    onShareLink = viewModel::openShareDialog,
-                                    onToggleDesktopMode = viewModel::toggleDesktopMode,
-                                    onOpenFindInPage = viewModel::openFindInPage,
-                                    onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
-                                    onToggleAdBlock = viewModel::toggleAdBlock,
-                                    onToggleDataSaver = viewModel::toggleDataSaver,
-                                    onToggleCookieBannerBlock = viewModel::toggleCookieBannerBlock,
-                                    onToggleForceZoom = viewModel::toggleForceZoom,
-                                    onToggleIncognitoLock = viewModel::toggleIncognitoLock,
-                                    onToggleAutoClearOnExit = viewModel::toggleAutoClearOnExit,
-                                    onOpenBookmarks = { viewModel.openSheet(BrowserSheet.BOOKMARKS) },
-                                    onOpenHistory = { viewModel.openSheet(BrowserSheet.HISTORY) },
-                                    onOpenDownloads = { viewModel.openSheet(BrowserSheet.DOWNLOADS) },
-                                    onCheckUpdates = { viewModel.checkForUpdates(isManual = true) }
-                                )
-                            }
+                                BrowserSheet.MENU -> {
+                                    BrowserMenuSheet(
+                                        activeTab = activeTab,
+                                        themeMode = uiState.themeMode,
+                                        searchEngine = uiState.searchEngine,
+                                        textZoomPercent = uiState.textZoomPercent,
+                                        isBookmarked = isBookmarked,
+                                        isAdBlockEnabled = uiState.isAdBlockEnabled,
+                                        isDataSaverEnabled = uiState.isDataSaverEnabled,
+                                        isCookieBannerBlockEnabled = uiState.isCookieBannerBlockEnabled,
+                                        isForceZoomEnabled = uiState.isForceZoomEnabled,
+                                        isHttpsOnlyEnabled = uiState.isHttpsOnlyEnabled,
+                                        isBlockThirdPartyCookiesEnabled = uiState.isBlockThirdPartyCookiesEnabled,
+                                        isIncognitoLockEnabled = uiState.isIncognitoLockEnabled,
+                                        autoClearOnExit = uiState.autoClearOnExit,
+                                        totalAdsBlocked = uiState.totalAdsBlocked,
+                                        hasRecentlyClosedTabs = uiState.recentlyClosedTabs.isNotEmpty(),
+                                        isCheckingUpdate = uiState.isCheckingUpdate,
+                                        initialSettingsPanel = uiState.openSettingsInMenu,
+                                        onDismiss = viewModel::closeSheet,
+                                        onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
+                                        onReopenLastClosedTab = viewModel::reopenLastClosedTab,
+                                        onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
+                                        onBackWeb = { viewModel.goBack() },
+                                        onForwardWeb = { viewModel.goForward() },
+                                        onSelectThemeMode = viewModel::setThemeMode,
+                                        onSelectSearchEngine = viewModel::setSearchEngine,
+                                        onChangeTextZoom = viewModel::setTextZoomPercent,
+                                        onToggleBookmark = viewModel::toggleBookmarkForCurrentPage,
+                                        onReload = viewModel::reloadOrStop,
+                                        onClearCacheAndReload = viewModel::clearCacheAndReloadActiveTab,
+                                        onOpenReaderMode = viewModel::openReaderMode,
+                                        onSaveOffline = viewModel::saveCurrentPageOffline,
+                                        onTranslatePage = viewModel::translateCurrentPageToVietnamese,
+                                        onShareLink = viewModel::openShareDialog,
+                                        onOpenPageInfo = viewModel::openPageInfoDialog,
+                                        onToggleDesktopMode = viewModel::toggleDesktopMode,
+                                        onOpenFindInPage = viewModel::openFindInPage,
+                                        onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
+                                        onOpenClearDataDialog = viewModel::openClearDataDialog,
+                                        onToggleAdBlock = viewModel::toggleAdBlock,
+                                        onToggleDataSaver = viewModel::toggleDataSaver,
+                                        onToggleCookieBannerBlock = viewModel::toggleCookieBannerBlock,
+                                        onToggleForceZoom = viewModel::toggleForceZoom,
+                                        onToggleHttpsOnly = viewModel::toggleHttpsOnly,
+                                        onToggleBlockThirdPartyCookies = viewModel::toggleBlockThirdPartyCookies,
+                                        onToggleIncognitoLock = viewModel::toggleIncognitoLock,
+                                        onToggleAutoClearOnExit = viewModel::toggleAutoClearOnExit,
+                                        onOpenBookmarks = { viewModel.openSheet(BrowserSheet.BOOKMARKS) },
+                                        onOpenHistory = { viewModel.openSheet(BrowserSheet.HISTORY) },
+                                        onOpenDownloads = { viewModel.openSheet(BrowserSheet.DOWNLOADS) },
+                                        onCheckUpdates = { viewModel.checkForUpdates(isManual = true) }
+                                    )
+                                }
 
-                            BrowserSheet.BOOKMARKS -> {
-                                BookmarksScreen(
-                                    bookmarks = bookmarks,
-                                    offlinePages = offlinePages,
-                                    onOpenUrl = viewModel::navigateTo,
-                                    onDeleteBookmark = viewModel::deleteBookmark,
-                                    onOpenOfflinePage = viewModel::openOfflinePage,
-                                    onDeleteOfflinePage = viewModel::deleteOfflinePage,
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                                BrowserSheet.BOOKMARKS -> {
+                                    BookmarksScreen(
+                                        bookmarks = bookmarks,
+                                        offlinePages = offlinePages,
+                                        onOpenUrl = viewModel::navigateTo,
+                                        onDeleteBookmark = viewModel::deleteBookmark,
+                                        onOpenOfflinePage = viewModel::openOfflinePage,
+                                        onDeleteOfflinePage = viewModel::deleteOfflinePage,
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.HISTORY -> {
-                                HistoryScreen(
-                                    history = history,
-                                    onOpenUrl = viewModel::navigateTo,
-                                    onDeleteHistoryItem = viewModel::deleteHistoryItem,
-                                    onClearAll = viewModel::clearHistory,
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                                BrowserSheet.HISTORY -> {
+                                    HistoryScreen(
+                                        history = history,
+                                        onOpenUrl = viewModel::navigateTo,
+                                        onDeleteHistoryItem = viewModel::deleteHistoryItem,
+                                        onClearAll = viewModel::clearHistory,
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.DOWNLOADS -> {
-                                DownloadsScreen(
-                                    downloads = downloads,
-                                    offlinePages = offlinePages,
-                                    onOpenDownload = viewModel::openDownloadedFile,
-                                    onDeleteDownload = viewModel::deleteDownloadRecord,
-                                    onOpenOfflinePage = viewModel::openOfflinePage,
-                                    onDeleteOfflinePage = viewModel::deleteOfflinePage,
-                                    onClearAll = viewModel::clearDownloadRecords,
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                                BrowserSheet.DOWNLOADS -> {
+                                    DownloadsScreen(
+                                        downloads = downloads,
+                                        offlinePages = offlinePages,
+                                        onOpenDownload = viewModel::openDownloadedFile,
+                                        onDeleteDownload = viewModel::deleteDownloadRecord,
+                                        onOpenOfflinePage = viewModel::openOfflinePage,
+                                        onDeleteOfflinePage = viewModel::deleteOfflinePage,
+                                        onClearAll = viewModel::clearDownloadRecords,
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.READER -> {
-                                ReaderModeScreen(
-                                    article = uiState.readerArticle,
-                                    isLoading = uiState.isReaderLoading,
-                                    fontSizeSp = uiState.readerFontSizeSp,
-                                    themePreset = uiState.readerTheme,
-                                    onAdjustFontSize = viewModel::adjustReaderFontSize,
-                                    onSelectTheme = viewModel::setReaderTheme,
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                                BrowserSheet.READER -> {
+                                    ReaderModeScreen(
+                                        article = uiState.readerArticle,
+                                        isLoading = uiState.isReaderLoading,
+                                        fontSizeSp = uiState.readerFontSizeSp,
+                                        themePreset = uiState.readerTheme,
+                                        onAdjustFontSize = viewModel::adjustReaderFontSize,
+                                        onSelectTheme = viewModel::setReaderTheme,
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.QR_SCANNER -> {
-                                QrScannerSheet(
-                                    onQrScanned = { scannedText ->
-                                        viewModel.navigateTo(scannedText)
-                                    },
-                                    onDismiss = viewModel::closeSheet
-                                )
-                            }
+                                BrowserSheet.QR_SCANNER -> {
+                                    QrScannerSheet(
+                                        onQrScanned = { scannedText ->
+                                            viewModel.navigateTo(scannedText)
+                                        },
+                                        onDismiss = viewModel::closeSheet
+                                    )
+                                }
 
-                            BrowserSheet.NONE -> Unit
+                                BrowserSheet.NONE -> Unit
+                            }
                         }
 
                         val fullscreenVideoView = customVideoView
@@ -571,6 +634,24 @@ class MainActivity : FragmentActivity() {
                                     val ready = uiState.updateDownloadState as? UpdateDownloadState.ReadyToInstall
                                     requestInstallPermissionOrLaunch(ready?.apkFile)
                                 }
+                            )
+                        }
+
+                        if (uiState.showClearDataDialog) {
+                            ClearBrowsingDataDialog(
+                                onConfirmClear = viewModel::clearSelectedBrowsingData,
+                                onDismiss = viewModel::dismissClearDataDialog
+                            )
+                        }
+
+                        if (uiState.showPageInfoDialog && !activeTab.isHome && activeTab.url.isNotBlank()) {
+                            PageSecurityInfoDialog(
+                                tab = activeTab,
+                                isAdBlockEnabled = uiState.isAdBlockEnabled,
+                                isHttpsOnlyEnabled = uiState.isHttpsOnlyEnabled,
+                                isBlockThirdPartyCookiesEnabled = uiState.isBlockThirdPartyCookiesEnabled,
+                                onOpenSettings = viewModel::openSettingsInMenu,
+                                onDismiss = viewModel::dismissPageInfoDialog
                             )
                         }
 
@@ -677,6 +758,7 @@ private fun WebPageContainer(
     modifier: Modifier = Modifier
 ) {
     val renderGen = activeTab.renderGeneration
+    val currentActiveTab by rememberUpdatedState(activeTab)
     AndroidView(
         factory = { context ->
             val contentFrame = FrameLayout(context).apply {
@@ -693,10 +775,10 @@ private fun WebPageContainer(
                 addView(contentFrame)
                 setOnChildScrollUpCallback { _, _ ->
                     val wv = if (contentFrame.childCount > 0) contentFrame.getChildAt(0) as? WebView else null
-                    (wv?.scrollY ?: 0) > 0
+                    wv != null && (wv.canScrollVertically(-1) || wv.scrollY > 0)
                 }
                 setOnRefreshListener {
-                    if (activeTab.isHome) {
+                    if (currentActiveTab.isHome) {
                         isRefreshing = false
                     } else {
                         viewModel.reloadActiveTab()
@@ -705,8 +787,6 @@ private fun WebPageContainer(
             }
         },
         update = { swipeLayout ->
-            @Suppress("UNUSED_VARIABLE")
-            val generationTrigger = renderGen
             val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout ?: return@AndroidView
             swipeLayout.isEnabled = swipeRefreshEnabled
             if ((!activeTab.isLoading || activeTab.progress >= 95) && swipeLayout.isRefreshing) {
@@ -715,19 +795,27 @@ private fun WebPageContainer(
 
             val targetWebView = viewModel.getOrCreateActiveWebView(activeTab)
             val currentChild = if (contentFrame.childCount > 0) contentFrame.getChildAt(0) else null
-            if (currentChild !== targetWebView) {
-                contentFrame.removeAllViews()
-                (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
-                contentFrame.addView(targetWebView)
+            val desiredAttachKey = "${targetWebView.hashCode()}_$renderGen"
+            val needsReattach = currentChild !== targetWebView || contentFrame.tag != desiredAttachKey
+            if (needsReattach) {
+                if (currentChild !== targetWebView) {
+                    contentFrame.removeAllViews()
+                    (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
+                    contentFrame.addView(targetWebView)
+                }
+                contentFrame.tag = desiredAttachKey
+                targetWebView.visibility = View.VISIBLE
+                targetWebView.onResume()
+                targetWebView.resumeTimers()
+                targetWebView.post { targetWebView.invalidate() }
+            } else if (targetWebView.visibility != View.VISIBLE) {
+                targetWebView.visibility = View.VISIBLE
             }
-            targetWebView.visibility = View.VISIBLE
-            targetWebView.onResume()
-            targetWebView.resumeTimers()
-            targetWebView.requestLayout()
         },
         onRelease = { swipeLayout ->
             swipeLayout.isRefreshing = false
             val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout
+            contentFrame?.tag = null
             // Detach only — WebView lifecycle is owned by WebViewPoolManager, never destroyed on recomposition
             contentFrame?.removeAllViews()
         },

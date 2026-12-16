@@ -94,8 +94,16 @@ fun OmniboxSheet(
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
     val clipboardText = remember(context) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()?.takeIf { it.isNotBlank() && it.length <= 300 }
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = cm?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                    ?.takeIf { it.isNotBlank() && it.length <= 300 }
+            } else {
+                null
+            }
+        }.getOrNull()
     }
 
     val matchingBookmarks = remember(query, bookmarks, isIncognito) {
@@ -124,7 +132,7 @@ fun OmniboxSheet(
     }
 
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+        runCatching { focusRequester.requestFocus() }
     }
 
     Surface(

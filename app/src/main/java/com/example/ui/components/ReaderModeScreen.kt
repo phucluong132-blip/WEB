@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,6 +65,7 @@ import com.example.ui.theme.ReaderSepiaBg
 import com.example.ui.theme.ReaderSepiaFg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -158,7 +159,7 @@ fun ReaderModeScreen(
                         onClick = { onAdjustFontSize(-2) },
                         enabled = fontSizeSp > 14,
                         modifier = Modifier
-                            .size(38.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("reader_font_down")
                     ) {
                         Icon(
@@ -177,7 +178,7 @@ fun ReaderModeScreen(
                         onClick = { onAdjustFontSize(2) },
                         enabled = fontSizeSp < 28,
                         modifier = Modifier
-                            .size(38.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("reader_font_up")
                     ) {
                         Icon(
@@ -247,7 +248,10 @@ fun ReaderModeScreen(
                         }
                     }
 
-                    items(article.blocks) { block ->
+                    itemsIndexed(
+                        items = article.blocks,
+                        key = { index, _ -> "reader_block_$index" }
+                    ) { _, block ->
                         when (block) {
                             is ReaderBlock.Paragraph -> {
                                 val isHeading = block.text.startsWith("## ")
@@ -286,14 +290,46 @@ private fun ReaderArticleImage(
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
                 }
                 try {
                     if (conn.responseCode in 200..299) {
-                        conn.inputStream.use { stream ->
-                            BitmapFactory.decodeStream(stream)
+                        val maxBytes = 5 * 1024 * 1024
+                        val bytes = conn.inputStream.use { stream ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val read = stream.read(buf)
+                                if (read <= 0) break
+                                total += read
+                                if (total > maxBytes) return@use null
+                                out.write(buf, 0, read)
+                            }
+                            out.toByteArray()
+                        } ?: return@runCatching null
+
+                        val boundsOpts = BitmapFactory.Options().apply {
+                            inJustDecodeBounds = true
                         }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+                        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                            return@runCatching null
+                        }
+                        val maxEdge = 1080
+                        var sampleSize = 1
+                        while (boundsOpts.outWidth / sampleSize > maxEdge ||
+                            boundsOpts.outHeight / sampleSize > maxEdge
+                        ) {
+                            sampleSize *= 2
+                        }
+                        val decodeOpts = BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
                     } else null
                 } finally {
                     conn.disconnect()
@@ -338,15 +374,22 @@ private fun ReaderColorChip(
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .background(color)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else fgBorder.copy(alpha = 0.35f),
-                shape = CircleShape
-            )
             .clickable(onClick = onClick)
-            .testTag(testTag)
-    )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else fgBorder.copy(alpha = 0.35f),
+                    shape = CircleShape
+                )
+        )
+    }
 }

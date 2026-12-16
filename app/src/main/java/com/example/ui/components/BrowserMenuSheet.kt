@@ -257,6 +257,7 @@ fun BrowserMenuSheet(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .minimumInteractiveComponentSize()
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .clickable(onClick = onOpenPageInfo)
                                                     .padding(horizontal = 8.dp, vertical = 6.dp)

@@ -224,7 +224,7 @@ class MainActivity : FragmentActivity() {
                         }
                         Lifecycle.Event.ON_STOP -> {
                             if (!inPip) {
-                                viewModel.onAppPaused()
+                                viewModel.onAppBackgrounded()
                             }
                         }
                         Lifecycle.Event.ON_RESUME -> {
@@ -383,15 +383,6 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        if (!isInPipMode) {
-                            SnackbarHost(
-                                hostState = snackbarHostState,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .statusBarsPadding()
-                            )
-                        }
-
                         AnimatedContent(
                             targetState = uiState.activeSheet,
                             transitionSpec = {
@@ -457,7 +448,7 @@ class MainActivity : FragmentActivity() {
                                         onNewTab = { incognito -> viewModel.openNewTab(isIncognito = incognito) },
                                         onReopenLastClosedTab = viewModel::reopenLastClosedTab,
                                         onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
-                                        onBackWeb = { viewModel.goBack() },
+                                        onBackWeb = { viewModel.navigateWebBack() },
                                         onForwardWeb = { viewModel.goForward() },
                                         onSelectThemeMode = viewModel::setThemeMode,
                                         onSelectSearchEngine = viewModel::setSearchEngine,
@@ -655,6 +646,15 @@ class MainActivity : FragmentActivity() {
                             )
                         }
 
+                        if (!isInPipMode) {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                            )
+                        }
+
                         IncognitoSplashOverlay(
                             visible = uiState.showIncognitoSplash && !uiState.isIncognitoPrivacyLocked,
                             onTapContinue = viewModel::dismissIncognitoSplash
@@ -714,13 +714,6 @@ class MainActivity : FragmentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus && !isInPipMode) {
-            viewModel.onAppFocusLost()
-        }
     }
 
     override fun onDestroy() {

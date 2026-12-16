@@ -29,7 +29,7 @@ import java.io.File
 import java.util.LinkedHashMap
 
 interface WebViewEventCallbacks {
-    fun onPageStarted(tabId: String, url: String)
+    fun onPageStarted(tabId: String, url: String, canGoBack: Boolean = false, canGoForward: Boolean = false)
     fun onPageFinished(tabId: String, url: String, title: String, canGoBack: Boolean, canGoForward: Boolean)
     fun onProgressChanged(tabId: String, progress: Int)
     fun onTitleReceived(tabId: String, title: String)
@@ -169,16 +169,33 @@ class WebViewPoolManager(
 
     fun isTabPlayingVideo(tabId: String): Boolean = videoPlayingByTab[tabId] == true
 
+    fun prepareInitialNavigationUrl(rawUrl: String): String {
+        if (!isHttpsOnlyEnabledProvider() || !rawUrl.startsWith("http://", ignoreCase = true)) {
+            return rawUrl
+        }
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return rawUrl
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isBlank() || upgradedHttpsFallbackHosts.contains(host)) {
+            return rawUrl
+        }
+        val upgraded = UrlUtils.upgradeToHttpsIfNeeded(rawUrl)
+        if (upgraded != rawUrl) {
+            recentlyUpgradedHosts[host] = System.currentTimeMillis()
+        }
+        return upgraded
+    }
+
     fun loadUrl(tab: BrowserTab, url: String) {
-        val webView = getOrCreateWebView(tab)
+        val targetUrl = prepareInitialNavigationUrl(url)
+        val webView = getOrCreateWebView(tab.copy(url = targetUrl))
         updateCacheMode(webView, tab.isIncognito)
         applyDataSaverSettings(webView.settings, isDataSaverEnabledProvider())
-        webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(url)
-        currentHosts[tab.id] = runCatching { Uri.parse(url).host }.getOrNull()
+        webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(targetUrl)
+        currentHosts[tab.id] = runCatching { Uri.parse(targetUrl).host }.getOrNull()
         videoPlayingByTab[tab.id] = false
         webView.onResume()
         webView.resumeTimers()
-        loadUrlOnWebView(webView, url)
+        loadUrlOnWebView(webView, targetUrl)
     }
 
     private fun loadUrlOnWebView(webView: WebView, url: String) {
@@ -236,8 +253,10 @@ class WebViewPoolManager(
                 val saved = savedStates.remove(tab.id)
                 val restored = saved != null && existing.restoreState(saved) != null
                 if (!restored) {
-                    existing.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
-                    existing.loadUrl(tab.url)
+                    val safeUrl = prepareInitialNavigationUrl(tab.url)
+                    existing.settings.allowFileAccess = isAllowedOfflineArchiveUrl(safeUrl)
+                    currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
+                    loadUrlOnWebView(existing, safeUrl)
                 }
             }
             existing.requestLayout()
@@ -246,14 +265,15 @@ class WebViewPoolManager(
         }
 
         if (tab.url.isNotBlank()) {
-            val recreated = getOrCreateWebView(tab)
+            val safeUrl = prepareInitialNavigationUrl(tab.url)
+            val safeTab = if (safeUrl == tab.url) tab else tab.copy(url = safeUrl)
+            val recreated = getOrCreateWebView(safeTab)
             recreated.onResume()
             recreated.resumeTimers()
             if (recreated.url.isNullOrBlank()) {
-                recreated.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
-                recreated.loadUrl(tab.url)
-            } else {
-                recreated.reload()
+                recreated.settings.allowFileAccess = isAllowedOfflineArchiveUrl(safeUrl)
+                currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
+                loadUrlOnWebView(recreated, safeUrl)
             }
             return true
         }
@@ -261,16 +281,15 @@ class WebViewPoolManager(
     }
 
     fun recoverAfterRendererGone(tab: BrowserTab, recoveryUrl: String): WebView {
-        val targetUrl = recoveryUrl.ifBlank { tab.url }
+        val targetUrl = prepareInitialNavigationUrl(recoveryUrl.ifBlank { tab.url })
         val freshView = getOrCreateWebView(tab.copy(url = targetUrl))
         freshView.visibility = View.VISIBLE
         freshView.onResume()
         freshView.resumeTimers()
-        if (!freshView.url.isNullOrBlank()) {
-            freshView.reload()
-        } else if (targetUrl.isNotBlank() && !tab.isHome) {
+        if (freshView.url.isNullOrBlank() && targetUrl.isNotBlank() && !tab.isHome) {
             freshView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(targetUrl)
-            freshView.loadUrl(targetUrl)
+            currentHosts[tab.id] = runCatching { Uri.parse(targetUrl).host }.getOrNull()
+            loadUrlOnWebView(freshView, targetUrl)
         }
         return freshView
     }
@@ -712,8 +731,11 @@ class WebViewPoolManager(
                     return false
                 }
 
-                if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") {
+                if (scheme == "about") {
                     return false
+                }
+                if (scheme == "data" || scheme == "blob" || scheme == "javascript") {
+                    return request.isForMainFrame
                 }
 
                 if (scheme == "file" && isAllowedOfflineArchiveUrl(urlString)) {
@@ -747,7 +769,12 @@ class WebViewPoolManager(
                 if (safeUrl == "about:blank") return
                 videoPlayingByTab[tab.id] = false
                 currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
-                callbacks.onPageStarted(tab.id, safeUrl)
+                callbacks.onPageStarted(
+                    tabId = tab.id,
+                    url = safeUrl,
+                    canGoBack = view?.canGoBack() == true,
+                    canGoForward = view?.canGoForward() == true
+                )
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -803,9 +830,35 @@ class WebViewPoolManager(
                         // Site does not support HTTPS: fall back cleanly to HTTP once for this host
                         upgradedHttpsFallbackHosts.add(host)
                         val httpUrl = "http://" + reqUrl.substring(8)
+                        callbacks.onPageStarted(tab.id, httpUrl, view.canGoBack(), view.canGoForward())
                         view.post { view.loadUrl(httpUrl) }
                         return
                     }
+                    callbacks.onMainFrameLoadError(tab.id)
+                }
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: android.webkit.SslErrorHandler?,
+                error: android.net.http.SslError?
+            ) {
+                // Always cancel untrusted TLS connections; only fall back to HTTP if Velo just auto-upgraded an HTTP URL
+                handler?.cancel()
+                val errUrl = error?.url.orEmpty()
+                val uri = runCatching { Uri.parse(errUrl) }.getOrNull()
+                val host = uri?.host?.lowercase().orEmpty()
+                val upgradedAt = recentlyUpgradedHosts.remove(host)
+                if (errUrl.startsWith("https://", true) &&
+                    upgradedAt != null &&
+                    System.currentTimeMillis() - upgradedAt < 8000L &&
+                    view != null
+                ) {
+                    upgradedHttpsFallbackHosts.add(host)
+                    val httpUrl = "http://" + errUrl.substring(8)
+                    callbacks.onPageStarted(tab.id, httpUrl, view.canGoBack(), view.canGoForward())
+                    view.post { view.loadUrl(httpUrl) }
+                } else {
                     callbacks.onMainFrameLoadError(tab.id)
                 }
             }

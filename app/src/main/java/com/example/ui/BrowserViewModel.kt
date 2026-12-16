@@ -182,13 +182,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val webViewCallbacks = object : WebViewEventCallbacks {
-        override fun onPageStarted(tabId: String, url: String) {
+        override fun onPageStarted(
+            tabId: String,
+            url: String,
+            canGoBack: Boolean,
+            canGoForward: Boolean
+        ) {
             updateTab(tabId) {
                 it.copy(
                     url = url,
                     isHome = false,
                     isLoading = true,
-                    progress = 10
+                    progress = 10,
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward
                 )
             }
         }
@@ -389,11 +396,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val resolvedUrl = UrlUtils.resolveInputToUrl(rawInput, state.searchEngine)
         if (resolvedUrl.isBlank()) return
-        val targetUrl = if (state.isHttpsOnlyEnabled) {
-            UrlUtils.upgradeToHttpsIfNeeded(resolvedUrl)
-        } else {
-            resolvedUrl
-        }
+        val targetUrl = webViewPool.prepareInitialNavigationUrl(resolvedUrl)
         val current = state.activeTab
         omniboxSuggestJob?.cancel()
         webViewPool.clearFindInPage(current.id)
@@ -469,6 +472,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun navigateWebBack(): Boolean {
+        val state = _uiState.value
+        val tab = state.activeTab
+        _uiState.update {
+            it.copy(
+                activeSheet = BrowserSheet.NONE,
+                openSettingsInMenu = false,
+                isFindInPageVisible = false,
+                findQuery = "",
+                findActiveMatchIndex = 0,
+                findTotalMatches = 0
+            )
+        }
+        if (tab.isHome) return false
+        val webView = webViewPool.getExisting(tab.id)
+        return if (webView != null && webView.canGoBack()) {
+            webView.goBack()
+            true
+        } else {
+            goHome()
+            true
+        }
+    }
+
     fun goForward(): Boolean {
         val tab = _uiState.value.activeTab
         if (tab.isHome) return false
@@ -519,12 +546,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun switchAdjacentTab(previous: Boolean) {
         val state = _uiState.value
-        if (state.tabs.size <= 1) return
-        val currentIdx = state.tabs.indexOfFirst { it.id == state.activeTabId }
+        val sameModeTabs = state.tabs.filter { it.isIncognito == state.activeTab.isIncognito }
+        if (sameModeTabs.size <= 1) return
+        val currentIdx = sameModeTabs.indexOfFirst { it.id == state.activeTabId }
         if (currentIdx < 0) return
         val targetIdx = if (previous) currentIdx - 1 else currentIdx + 1
-        if (targetIdx !in state.tabs.indices) return
-        selectTab(state.tabs[targetIdx].id)
+        if (targetIdx !in sameModeTabs.indices) return
+        selectTab(sameModeTabs[targetIdx].id)
         val targetTab = _uiState.value.activeTab
         val label = if (targetTab.isHome) targetTab.title else UrlUtils.extractDisplayDomain(targetTab.url)
         showMessage("Chuyển sang tab: $label")
@@ -539,10 +567,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             exitIncognitoSession()
         }
 
+        val resolvedInitialUrl = initialUrl?.takeIf { it.isNotBlank() }?.let { raw ->
+            webViewPool.prepareInitialNavigationUrl(raw)
+        }.orEmpty()
+
         val newTab = BrowserTab(
             title = if (isIncognito) "Tab ẩn danh" else "Trang chủ",
-            url = initialUrl.orEmpty(),
-            isHome = initialUrl.isNullOrBlank(),
+            url = resolvedInitialUrl,
+            isHome = resolvedInitialUrl.isBlank(),
             isIncognito = isIncognito
         )
         _uiState.update { current ->
@@ -558,8 +590,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         webViewPool.pauseInactiveExcept(newTab.id)
-        if (!initialUrl.isNullOrBlank()) {
-            webViewPool.loadUrl(newTab, initialUrl)
+        if (resolvedInitialUrl.isNotBlank()) {
+            webViewPool.loadUrl(newTab, resolvedInitialUrl)
         }
     }
 
@@ -873,6 +905,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         prefs.isDataSaverEnabled = next
         _uiState.update { it.copy(isDataSaverEnabled = next) }
         webViewPool.applyDataSaverToAll(next)
+        if (!next && !_uiState.value.activeTab.isHome) {
+            reloadActiveTab()
+        }
         showMessage(
             if (next) {
                 "Đã bật Tiết kiệm 4G (chặn tải ảnh)"
@@ -1329,10 +1364,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppPaused() {
         webViewPool.saveStatesAndPauseAll()
-        lockIfInIncognitoContext()
     }
 
-    fun onAppFocusLost() {
+    fun onAppBackgrounded() {
+        webViewPool.saveStatesAndPauseAll()
         lockIfInIncognitoContext()
     }
 

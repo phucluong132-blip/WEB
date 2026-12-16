@@ -175,7 +175,7 @@ fun TabSwitcherSheet(
                     .fillMaxWidth()
                     .widthIn(max = responsive.maxSheetWidth)
                     .padding(horizontal = 16.dp)
-                    .height(48.dp)
+                    .height(56.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -386,6 +386,7 @@ private fun SegmentedTabButton(
         tonalElevation = if (selected) 2.dp else 0.dp,
         shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {

@@ -1,7 +1,12 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,6 +14,8 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -71,7 +78,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.browser.QrCodeUtils
@@ -320,6 +330,7 @@ fun QrScannerSheet(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var permissionRequestedOnce by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
     var hasFlashUnit by remember { mutableStateOf(false) }
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
@@ -331,11 +342,26 @@ fun QrScannerSheet(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        permissionRequestedOnce = true
         hasCameraPermission = granted
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(hasCameraHardware) {
         if (hasCameraHardware && !hasCameraPermission) {
+            permissionRequestedOnce = true
             runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
                 .onFailure { cameraError = "Không thể mở hộp thoại xin quyền Camera." }
         }
@@ -382,7 +408,16 @@ fun QrScannerSheet(
                             val preview = Preview.Builder().build().apply {
                                 surfaceProvider = previewView.surfaceProvider
                             }
+                            val analysisResolution = ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(
+                                        Size(1280, 720),
+                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                    )
+                                )
+                                .build()
                             val analysis = ImageAnalysis.Builder()
+                                .setResolutionSelector(analysisResolution)
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
                                 .apply {
@@ -465,12 +500,32 @@ fun QrScannerSheet(
                 }
 
                 !hasCameraPermission -> {
+                    val hostActivity = context as? Activity
+                    val canShowRationale = hostActivity != null &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(hostActivity, Manifest.permission.CAMERA)
+                    val openAppSettings: () -> Unit = {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(settingsIntent) }
+                    }
                     QrFallbackMessage(
                         title = "Cần quyền Camera để quét mã QR",
-                        subtitle = "Velo chỉ dùng camera khi bạn mở màn hình quét mã QR.",
-                        actionLabel = "Cấp quyền Camera",
+                        subtitle = if (permissionRequestedOnce && !canShowRationale) {
+                            "Quyền Camera đang bị từ chối. Hãy mở Cài đặt ứng dụng để cấp quyền Camera cho Velo."
+                        } else {
+                            "Velo chỉ dùng camera khi bạn mở màn hình quét mã QR."
+                        },
+                        actionLabel = if (permissionRequestedOnce && !canShowRationale) "Mở cài đặt" else "Cấp quyền Camera",
                         onAction = {
-                            runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                            if (permissionRequestedOnce && !canShowRationale) {
+                                openAppSettings()
+                            } else {
+                                permissionRequestedOnce = true
+                                runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                                    .onFailure { openAppSettings() }
+                            }
                         }
                     )
                 }

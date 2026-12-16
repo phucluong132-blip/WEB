@@ -194,7 +194,9 @@ fun HistoryScreen(
             {
                 TextButton(
                     onClick = onClearAll,
-                    modifier = Modifier.testTag("clear_history_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("clear_history_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteSweep,
@@ -286,7 +288,10 @@ fun DownloadsScreen(
         },
         actionButton = if (selectedTab == 0 && downloads.isNotEmpty()) {
             {
-                TextButton(onClick = onClearAll) {
+                TextButton(
+                    onClick = onClearAll,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Text(
                         text = stringResource(R.string.clear_downloads),
                         color = MaterialTheme.colorScheme.error

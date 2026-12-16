@@ -392,6 +392,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return webViewPool.getOrCreateWebView(tab)
     }
 
+    fun hasPendingWebViewLoad(tabId: String): Boolean = webViewPool.hasPendingLoad(tabId)
+
+    fun flushPendingWebViewLoad(tab: BrowserTab, webView: WebView): Boolean {
+        return webViewPool.flushPendingLoadIfReady(tab, webView)
+    }
+
     fun navigateTo(rawInput: String) {
         val state = _uiState.value
         val resolvedUrl = UrlUtils.resolveInputToUrl(rawInput, state.searchEngine)
@@ -427,6 +433,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun goHome() {
         val current = _uiState.value.activeTab
+        webViewPool.clearPendingLoad(current.id)
         webViewPool.clearFindInPage(current.id)
         webViewPool.getExisting(current.id)?.stopLoading()
         webViewPool.pauseTab(current.id)
@@ -525,10 +532,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (tab.isHome) return
         val webView = webViewPool.getExisting(tab.id)
         if (webView == null) {
-            updateTab(tab.id) { it.copy(isLoading = false) }
+            if (tab.url.isNotBlank()) {
+                webViewPool.loadUrl(tab, tab.url)
+            } else {
+                updateTab(tab.id) { it.copy(isLoading = false) }
+            }
             return
         }
-        webView.reload()
+        if (webView.url.isNullOrBlank() && tab.url.isNotBlank()) {
+            webViewPool.loadUrl(tab, tab.url)
+        } else {
+            webView.reload()
+        }
     }
 
     fun setFullscreenVideoState(fullscreen: Boolean) {

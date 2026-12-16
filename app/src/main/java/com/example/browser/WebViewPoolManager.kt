@@ -27,6 +27,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.File
 import java.util.LinkedHashMap
+import java.util.concurrent.Executors
 
 interface WebViewEventCallbacks {
     fun onPageStarted(tabId: String, url: String, canGoBack: Boolean = false, canGoForward: Boolean = false)
@@ -85,12 +86,15 @@ class WebViewPoolManager(
     private val videoPlayingByTab = HashMap<String, Boolean>()
     private val upgradedHttpsFallbackHosts = HashSet<String>()
     private val recentlyUpgradedHosts = HashMap<String, Long>()
+    private val pendingLoadUrls = HashMap<String, String>()
 
     @Volatile
     private var lastCacheCheckMs: Long = 0L
 
     @Volatile
     private var engineWarmedUp: Boolean = false
+
+    private val cacheIoExecutor = Executors.newSingleThreadExecutor()
 
     private val pool = object : LinkedHashMap<String, WebView>(maxPooledViews + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebView>): Boolean {
@@ -120,7 +124,7 @@ class WebViewPoolManager(
         }
     }
 
-    fun getOrCreateWebView(tab: BrowserTab): WebView {
+    fun getOrCreateWebView(tab: BrowserTab, loadInitialUrl: Boolean = true): WebView {
         if (tab.isIncognito) {
             incognitoTabIds.add(tab.id)
         } else {
@@ -143,11 +147,16 @@ class WebViewPoolManager(
             if (existing.visibility != View.VISIBLE) {
                 existing.visibility = View.VISIBLE
             }
-            if (!tab.isHome && tab.url.isNotBlank() && existing.url.isNullOrBlank()) {
+            if (loadInitialUrl &&
+                !pendingLoadUrls.containsKey(tab.id) &&
+                !tab.isHome &&
+                tab.url.isNotBlank() &&
+                existing.url.isNullOrBlank()
+            ) {
                 val saved = savedStates.remove(tab.id)
                 val restored = saved != null && existing.restoreState(saved) != null
                 if (!restored) {
-                    loadUrlOnWebView(existing, tab.url)
+                    loadUrl(tab, tab.url)
                 }
             }
             return existing
@@ -156,11 +165,14 @@ class WebViewPoolManager(
         val webView = createConfiguredWebView(tab)
         pool[tab.id] = webView
 
-        val saved = savedStates.remove(tab.id)
-        val restored = saved != null && webView.restoreState(saved) != null
-        if (!restored && tab.url.isNotBlank() && !tab.isHome) {
-            webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(tab.url)
-            loadUrlOnWebView(webView, tab.url)
+        if (loadInitialUrl && !pendingLoadUrls.containsKey(tab.id)) {
+            val saved = savedStates.remove(tab.id)
+            val restored = saved != null && webView.restoreState(saved) != null
+            if (!restored && tab.url.isNotBlank() && !tab.isHome) {
+                loadUrl(tab, tab.url)
+            }
+        } else {
+            savedStates.remove(tab.id)
         }
         return webView
     }
@@ -187,15 +199,45 @@ class WebViewPoolManager(
 
     fun loadUrl(tab: BrowserTab, url: String) {
         val targetUrl = prepareInitialNavigationUrl(url)
-        val webView = getOrCreateWebView(tab.copy(url = targetUrl))
+        val existing = pool[tab.id]
+        if (existing != null && existing.isAttachedToWindow && existing.width > 0 && existing.height > 0) {
+            pendingLoadUrls.remove(tab.id)
+            performImmediateLoad(existing, tab, targetUrl)
+        } else {
+            // Defer initial load until WebPageContainer attaches WebView with measured bounds
+            pendingLoadUrls[tab.id] = targetUrl
+        }
+    }
+
+    fun hasPendingLoad(tabId: String): Boolean = pendingLoadUrls.containsKey(tabId)
+
+    fun flushPendingLoadIfReady(tab: BrowserTab, webView: WebView): Boolean {
+        val pendingUrl = pendingLoadUrls[tab.id] ?: return false
+        if (!webView.isAttachedToWindow || webView.width <= 0 || webView.height <= 0) {
+            return false
+        }
+        pendingLoadUrls.remove(tab.id)
+        performImmediateLoad(webView, tab, pendingUrl)
+        return true
+    }
+
+    fun clearPendingLoad(tabId: String) {
+        pendingLoadUrls.remove(tabId)
+    }
+
+    private fun performImmediateLoad(webView: WebView, tab: BrowserTab, targetUrl: String) {
         updateCacheMode(webView, tab.isIncognito)
         applyDataSaverSettings(webView.settings, isDataSaverEnabledProvider())
         webView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(targetUrl)
         currentHosts[tab.id] = runCatching { Uri.parse(targetUrl).host }.getOrNull()
         videoPlayingByTab[tab.id] = false
+        if (webView.visibility != View.VISIBLE) {
+            webView.visibility = View.VISIBLE
+        }
         webView.onResume()
         webView.resumeTimers()
         loadUrlOnWebView(webView, targetUrl)
+        webView.invalidate()
     }
 
     private fun loadUrlOnWebView(webView: WebView, url: String) {
@@ -252,11 +294,8 @@ class WebViewPoolManager(
             if (tab.url.isNotBlank() && existing.url.isNullOrBlank()) {
                 val saved = savedStates.remove(tab.id)
                 val restored = saved != null && existing.restoreState(saved) != null
-                if (!restored) {
-                    val safeUrl = prepareInitialNavigationUrl(tab.url)
-                    existing.settings.allowFileAccess = isAllowedOfflineArchiveUrl(safeUrl)
-                    currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
-                    loadUrlOnWebView(existing, safeUrl)
+                if (!restored && !pendingLoadUrls.containsKey(tab.id)) {
+                    loadUrl(tab, tab.url)
                 }
             }
             existing.requestLayout()
@@ -267,13 +306,11 @@ class WebViewPoolManager(
         if (tab.url.isNotBlank()) {
             val safeUrl = prepareInitialNavigationUrl(tab.url)
             val safeTab = if (safeUrl == tab.url) tab else tab.copy(url = safeUrl)
-            val recreated = getOrCreateWebView(safeTab)
+            val recreated = getOrCreateWebView(safeTab, loadInitialUrl = false)
             recreated.onResume()
             recreated.resumeTimers()
-            if (recreated.url.isNullOrBlank()) {
-                recreated.settings.allowFileAccess = isAllowedOfflineArchiveUrl(safeUrl)
-                currentHosts[tab.id] = runCatching { Uri.parse(safeUrl).host }.getOrNull()
-                loadUrlOnWebView(recreated, safeUrl)
+            if (recreated.url.isNullOrBlank() && !pendingLoadUrls.containsKey(tab.id)) {
+                loadUrl(safeTab, safeUrl)
             }
             return true
         }
@@ -282,19 +319,19 @@ class WebViewPoolManager(
 
     fun recoverAfterRendererGone(tab: BrowserTab, recoveryUrl: String): WebView {
         val targetUrl = prepareInitialNavigationUrl(recoveryUrl.ifBlank { tab.url })
-        val freshView = getOrCreateWebView(tab.copy(url = targetUrl))
+        val recoveredTab = tab.copy(url = targetUrl)
+        val freshView = getOrCreateWebView(recoveredTab, loadInitialUrl = false)
         freshView.visibility = View.VISIBLE
         freshView.onResume()
         freshView.resumeTimers()
-        if (freshView.url.isNullOrBlank() && targetUrl.isNotBlank() && !tab.isHome) {
-            freshView.settings.allowFileAccess = isAllowedOfflineArchiveUrl(targetUrl)
-            currentHosts[tab.id] = runCatching { Uri.parse(targetUrl).host }.getOrNull()
-            loadUrlOnWebView(freshView, targetUrl)
+        if (targetUrl.isNotBlank() && !tab.isHome) {
+            loadUrl(recoveredTab, targetUrl)
         }
         return freshView
     }
 
     fun destroyTab(tabId: String, wasIncognito: Boolean, remainingIncognitoCount: Int) {
+        pendingLoadUrls.remove(tabId)
         savedStates.remove(tabId)
         activeDesktopFlags.remove(tabId)
         currentHosts.remove(tabId)
@@ -309,6 +346,7 @@ class WebViewPoolManager(
 
     fun destroyAll(clearIncognito: Boolean) {
         mainHandler.removeCallbacksAndMessages(null)
+        pendingLoadUrls.clear()
         savedStates.clear()
         activeDesktopFlags.clear()
         currentHosts.clear()
@@ -458,9 +496,9 @@ class WebViewPoolManager(
         val now = System.currentTimeMillis()
         if (!force && now - lastCacheCheckMs < CACHE_CHECK_INTERVAL_MS) return
         lastCacheCheckMs = now
-        Thread {
+        cacheIoExecutor.execute {
             pruneDirectoriesToMaxBytes(webViewCacheDirs(appContext), MAX_WEBVIEW_CACHE_BYTES)
-        }.start()
+        }
     }
 
     private fun isAllowedOfflineArchiveUrl(url: String): Boolean {
@@ -541,9 +579,6 @@ class WebViewPoolManager(
         settings.allowContentAccess = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.safeBrowsingEnabled = true
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            settings.offscreenPreRaster = true
         }
 
         updateCacheMode(webView, tab.isIncognito)
@@ -1116,10 +1151,12 @@ class WebViewPoolManager(
             )
         }
 
+        private val fallbackCacheExecutor = Executors.newSingleThreadExecutor()
+
         private fun clearDiskCacheFilesAsync(context: Context) {
-            Thread {
+            fallbackCacheExecutor.execute {
                 pruneDirectoriesToMaxBytes(webViewCacheDirs(context), maxBytes = 0L)
-            }.start()
+            }
         }
 
         fun pruneDirectoriesToMaxBytes(dirs: List<File>, maxBytes: Long): Long {

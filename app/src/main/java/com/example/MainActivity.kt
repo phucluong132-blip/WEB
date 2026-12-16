@@ -24,7 +24,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -197,11 +196,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            LaunchedEffect(Unit) {
-                kotlinx.coroutines.delay(250L)
-                viewModel.warmUpWebViewEngine()
-            }
-
             LaunchedEffect(uiState.pendingAutoInstallFile) {
                 val apkFile = uiState.pendingAutoInstallFile ?: return@LaunchedEffect
                 viewModel.consumePendingAutoInstall()
@@ -306,56 +300,50 @@ class MainActivity : FragmentActivity() {
                                     .weight(1f)
                                     .fillMaxWidth()
                             ) {
-                                Crossfade(
-                                    targetState = activeTab.isHome,
-                                    animationSpec = tween(durationMillis = 180),
-                                    label = "home_web_crossfade"
-                                ) { showHome ->
-                                    if (showHome) {
-                                        HomeScreen(
-                                            isIncognito = activeTab.isIncognito,
-                                            speedDials = speedDials,
-                                            onOpenSearch = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
-                                            onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
-                                            onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
-                                            onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
-                                            onSaveSpeedDial = viewModel::saveSpeedDial,
-                                            onDeleteSpeedDial = viewModel::deleteSpeedDial
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .then(
-                                                    if (!isInPipMode && customVideoView == null) {
-                                                        Modifier.statusBarsPadding()
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                        ) {
-                                            WebPageContainer(
-                                                activeTab = activeTab,
-                                                swipeRefreshEnabled = !isInPipMode && customVideoView == null,
-                                                viewModel = viewModel,
-                                                modifier = Modifier.fillMaxSize()
+                                if (activeTab.isHome) {
+                                    HomeScreen(
+                                        isIncognito = activeTab.isIncognito,
+                                        speedDials = speedDials,
+                                        onOpenSearch = { viewModel.openSheet(BrowserSheet.OMNIBOX) },
+                                        onOpenQrScanner = { viewModel.openSheet(BrowserSheet.QR_SCANNER) },
+                                        onWipeAllIncognito = viewModel::wipeAllIncognitoTabs,
+                                        onSpeedDialClick = { dial -> viewModel.navigateTo(dial.url) },
+                                        onSaveSpeedDial = viewModel::saveSpeedDial,
+                                        onDeleteSpeedDial = viewModel::deleteSpeedDial
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (!isInPipMode && customVideoView == null) {
+                                                    Modifier.statusBarsPadding()
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
-                                            androidx.compose.animation.AnimatedVisibility(
-                                                visible = uiState.isFindInPageVisible && !isInPipMode,
-                                                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
-                                                exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 2 },
-                                                modifier = Modifier.align(Alignment.TopCenter)
-                                            ) {
-                                                FindInPageBar(
-                                                    query = uiState.findQuery,
-                                                    activeMatchIndex = uiState.findActiveMatchIndex,
-                                                    totalMatches = uiState.findTotalMatches,
-                                                    onQueryChange = viewModel::updateFindQuery,
-                                                    onFindPrevious = { viewModel.findNextMatch(forward = false) },
-                                                    onFindNext = { viewModel.findNextMatch(forward = true) },
-                                                    onClose = viewModel::closeFindInPage
-                                                )
-                                            }
+                                    ) {
+                                        WebPageContainer(
+                                            activeTab = activeTab,
+                                            swipeRefreshEnabled = !isInPipMode && customVideoView == null,
+                                            viewModel = viewModel,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = uiState.isFindInPageVisible && !isInPipMode,
+                                            enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
+                                            exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 2 },
+                                            modifier = Modifier.align(Alignment.TopCenter)
+                                        ) {
+                                            FindInPageBar(
+                                                query = uiState.findQuery,
+                                                activeMatchIndex = uiState.findActiveMatchIndex,
+                                                totalMatches = uiState.findTotalMatches,
+                                                onQueryChange = viewModel::updateFindQuery,
+                                                onFindPrevious = { viewModel.findNextMatch(forward = false) },
+                                                onFindNext = { viewModel.findNextMatch(forward = true) },
+                                                onClose = viewModel::closeFindInPage
+                                            )
                                         }
                                     }
                                 }
@@ -800,14 +788,66 @@ private fun WebPageContainer(
                 targetWebView.visibility = View.VISIBLE
                 targetWebView.onResume()
                 targetWebView.resumeTimers()
-                targetWebView.post { targetWebView.invalidate() }
+                targetWebView.requestLayout()
+                targetWebView.invalidate()
             } else if (targetWebView.visibility != View.VISIBLE) {
                 targetWebView.visibility = View.VISIBLE
+            }
+
+            if (viewModel.hasPendingWebViewLoad(activeTab.id)) {
+                val flushedNow = viewModel.flushPendingWebViewLoad(activeTab, targetWebView)
+                if (!flushedNow) {
+                    (targetWebView.getTag(android.R.id.hint) as? Runnable)?.run()
+                    var cleanupListeners: Runnable? = null
+                    val tryComplete = {
+                        if (targetWebView.isAttachedToWindow && targetWebView.width > 0 && targetWebView.height > 0) {
+                            cleanupListeners?.run()
+                            viewModel.flushPendingWebViewLoad(currentActiveTab, targetWebView)
+                        }
+                    }
+                    val layoutListener = object : View.OnLayoutChangeListener {
+                        override fun onLayoutChange(
+                            v: View,
+                            left: Int,
+                            top: Int,
+                            right: Int,
+                            bottom: Int,
+                            oldLeft: Int,
+                            oldTop: Int,
+                            oldRight: Int,
+                            oldBottom: Int
+                        ) {
+                            if (right - left > 0 && bottom - top > 0) {
+                                v.post { tryComplete() }
+                            }
+                        }
+                    }
+                    val attachListener = object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {
+                            v.post { tryComplete() }
+                        }
+
+                        override fun onViewDetachedFromWindow(v: View) = Unit
+                    }
+                    cleanupListeners = Runnable {
+                        targetWebView.removeOnLayoutChangeListener(layoutListener)
+                        targetWebView.removeOnAttachStateChangeListener(attachListener)
+                        targetWebView.setTag(android.R.id.hint, null)
+                    }
+                    targetWebView.setTag(android.R.id.hint, cleanupListeners)
+                    targetWebView.addOnLayoutChangeListener(layoutListener)
+                    targetWebView.addOnAttachStateChangeListener(attachListener)
+                    targetWebView.post { tryComplete() }
+                }
             }
         },
         onRelease = { swipeLayout ->
             swipeLayout.isRefreshing = false
             val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout
+            if (contentFrame != null && contentFrame.childCount > 0) {
+                val child = contentFrame.getChildAt(0)
+                (child?.getTag(android.R.id.hint) as? Runnable)?.run()
+            }
             contentFrame?.tag = null
             // Detach only — WebView lifecycle is owned by WebViewPoolManager, never destroyed on recomposition
             contentFrame?.removeAllViews()

@@ -188,7 +188,7 @@ fun BottomBrowserBar(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(50))
                         .pointerInput(activeTab.id) {
                             detectHorizontalDragGestures(

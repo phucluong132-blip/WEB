@@ -213,7 +213,10 @@ class WebViewPoolManager(
 
     fun flushPendingLoadIfReady(tab: BrowserTab, webView: WebView): Boolean {
         val pendingUrl = pendingLoadUrls[tab.id] ?: return false
-        if (!webView.isAttachedToWindow || webView.width <= 0 || webView.height <= 0) {
+        val parent = webView.parent as? View
+        val hasMeasuredBounds = (webView.width > 0 && webView.height > 0) ||
+            (parent != null && parent.width > 0 && parent.height > 0)
+        if (!webView.isAttachedToWindow || !hasMeasuredBounds) {
             return false
         }
         pendingLoadUrls.remove(tab.id)

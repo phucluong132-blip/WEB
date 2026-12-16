@@ -753,6 +753,7 @@ private fun WebPageContainer(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
+                tag = contentFrame
                 addView(contentFrame)
                 setOnChildScrollUpCallback { _, _ ->
                     val wv = if (contentFrame.childCount > 0) contentFrame.getChildAt(0) as? WebView else null
@@ -768,7 +769,7 @@ private fun WebPageContainer(
             }
         },
         update = { swipeLayout ->
-            val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout ?: return@AndroidView
+            val contentFrame = swipeLayout.tag as? FrameLayout ?: return@AndroidView
             swipeLayout.isEnabled = swipeRefreshEnabled
             if ((!activeTab.isLoading || activeTab.progress >= 95) && swipeLayout.isRefreshing) {
                 swipeLayout.isRefreshing = false
@@ -782,13 +783,31 @@ private fun WebPageContainer(
                 if (currentChild !== targetWebView) {
                     contentFrame.removeAllViews()
                     (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
-                    contentFrame.addView(targetWebView)
+                    contentFrame.addView(
+                        targetWebView,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
                 }
                 contentFrame.tag = desiredAttachKey
                 targetWebView.visibility = View.VISIBLE
                 targetWebView.onResume()
                 targetWebView.resumeTimers()
-                targetWebView.requestLayout()
+                if (contentFrame.width > 0 && contentFrame.height > 0 &&
+                    (targetWebView.width != contentFrame.width || targetWebView.height != contentFrame.height)
+                ) {
+                    targetWebView.forceLayout()
+                    contentFrame.forceLayout()
+                    val wSpec = View.MeasureSpec.makeMeasureSpec(contentFrame.width, View.MeasureSpec.EXACTLY)
+                    val hSpec = View.MeasureSpec.makeMeasureSpec(contentFrame.height, View.MeasureSpec.EXACTLY)
+                    contentFrame.measure(wSpec, hSpec)
+                    contentFrame.layout(contentFrame.left, contentFrame.top, contentFrame.right, contentFrame.bottom)
+                } else {
+                    contentFrame.requestLayout()
+                    targetWebView.requestLayout()
+                }
                 targetWebView.invalidate()
             } else if (targetWebView.visibility != View.VISIBLE) {
                 targetWebView.visibility = View.VISIBLE
@@ -797,10 +816,21 @@ private fun WebPageContainer(
             if (viewModel.hasPendingWebViewLoad(activeTab.id)) {
                 val flushedNow = viewModel.flushPendingWebViewLoad(activeTab, targetWebView)
                 if (!flushedNow) {
-                    (targetWebView.getTag(android.R.id.hint) as? Runnable)?.run()
+                    (targetWebView.getTag(R.id.velo_webview_flush_tag) as? Runnable)?.run()
                     var cleanupListeners: Runnable? = null
                     val tryComplete = {
-                        if (targetWebView.isAttachedToWindow && targetWebView.width > 0 && targetWebView.height > 0) {
+                        if (targetWebView.isAttachedToWindow &&
+                            contentFrame.width > 0 &&
+                            contentFrame.height > 0
+                        ) {
+                            if (targetWebView.width <= 0 || targetWebView.height <= 0) {
+                                targetWebView.forceLayout()
+                                contentFrame.forceLayout()
+                                val wSpec = View.MeasureSpec.makeMeasureSpec(contentFrame.width, View.MeasureSpec.EXACTLY)
+                                val hSpec = View.MeasureSpec.makeMeasureSpec(contentFrame.height, View.MeasureSpec.EXACTLY)
+                                contentFrame.measure(wSpec, hSpec)
+                                contentFrame.layout(contentFrame.left, contentFrame.top, contentFrame.right, contentFrame.bottom)
+                            }
                             cleanupListeners?.run()
                             viewModel.flushPendingWebViewLoad(currentActiveTab, targetWebView)
                         }
@@ -830,11 +860,13 @@ private fun WebPageContainer(
                         override fun onViewDetachedFromWindow(v: View) = Unit
                     }
                     cleanupListeners = Runnable {
+                        contentFrame.removeOnLayoutChangeListener(layoutListener)
                         targetWebView.removeOnLayoutChangeListener(layoutListener)
                         targetWebView.removeOnAttachStateChangeListener(attachListener)
-                        targetWebView.setTag(android.R.id.hint, null)
+                        targetWebView.setTag(R.id.velo_webview_flush_tag, null)
                     }
-                    targetWebView.setTag(android.R.id.hint, cleanupListeners)
+                    targetWebView.setTag(R.id.velo_webview_flush_tag, cleanupListeners)
+                    contentFrame.addOnLayoutChangeListener(layoutListener)
                     targetWebView.addOnLayoutChangeListener(layoutListener)
                     targetWebView.addOnAttachStateChangeListener(attachListener)
                     targetWebView.post { tryComplete() }
@@ -843,10 +875,10 @@ private fun WebPageContainer(
         },
         onRelease = { swipeLayout ->
             swipeLayout.isRefreshing = false
-            val contentFrame = swipeLayout.getChildAt(0) as? FrameLayout
+            val contentFrame = swipeLayout.tag as? FrameLayout
             if (contentFrame != null && contentFrame.childCount > 0) {
                 val child = contentFrame.getChildAt(0)
-                (child?.getTag(android.R.id.hint) as? Runnable)?.run()
+                (child?.getTag(R.id.velo_webview_flush_tag) as? Runnable)?.run()
             }
             contentFrame?.tag = null
             // Detach only — WebView lifecycle is owned by WebViewPoolManager, never destroyed on recomposition
